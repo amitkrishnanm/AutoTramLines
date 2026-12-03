@@ -1,0 +1,64 @@
+# ─── Build & Compilation outputs ────────────────────────────────────────────
+bin/
+obj/
+Library/
+Temp/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# ─── Game-referenced decompiled code (not for contributors) ─────────────────
+Reference/
+Inspector/
+
+# ─── NuGet / MSBuild generated ──────────────────────────────────────────────
+*.nuget.dgspec.json
+*.nuget.g.props
+*.nuget.g.targets
+project.assets.json
+project.nuget.cache
+
+# ─── UI: node_modules & compiled bundle output ──────────────────────────────
+# Source (src/, tsconfig, webpack.config.js, package.json) IS tracked
+# Only the compiled output bundle is excluded
+ui/node_modules/
+ui/build/
+
+# ─── Paradox Mods publish config & thumbnails (local/machine-specific) ──────
+# Keep entirely off GitHub — contains credentials, thumbnails, publish profiles
+Properties/
+
+# ─── IDE & Editor ────────────────────────────────────────────────────────────
+.vs/
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ─── AI / Agent workspace files ─────────────────────────────────────────────
+.agents/
+.claude/
+AGENTS.md
+GEMINI.md
+CLAUDE.md
+SESSION_SUMMARY.md
+skills-lock.json
+
+# ─── Scratch / Temp / Local-only files ──────────────────────────────────────
+scratch/
+docs/
+*.patch
+*.zip
+*.log
+*.tmp
+*.bak
+ui_plan.html
+create_object_il.txt
+decompiled_job.txt
+decompiled_setuppathfind.txt
+workspace.xml
+encodings.xml
+indexLayout.xml
+projectSettingsUpdater.xml
+ilpp.pid
