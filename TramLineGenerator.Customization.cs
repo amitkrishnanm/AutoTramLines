@@ -71,7 +71,7 @@ namespace AutoTramLines
         {
             if (TryGetTicketPricePolicy(out _, out int minPrice, out int maxPrice, out int defaultPrice))
             {
-                TicketPriceMin = minPrice;
+                TicketPriceMin = 0;
                 TicketPriceMax = maxPrice;
                 TicketPriceGameDefault = defaultPrice;
                 return true;
@@ -462,6 +462,7 @@ namespace AutoTramLines
 
             ProgressText = ModLocalization.Format("AutoTramLines.Status.AppliedTramType",
                 "Updated tram vehicle type on {0} lines in {1}.", updated, districtName);
+            CustomizationStatus = ProgressText;
             PlanRevision++;
             log.Info($"Applied tram vehicle selection '{selection}' to {updated} existing tram line(s) in '{districtName}'.");
         }
@@ -484,10 +485,14 @@ namespace AutoTramLines
                 ApplyTicketPricePolicyToRoute(lineEntity, policyEntity, targetPrice, minPrice, maxPrice);
             });
 
+            string priceLabel = targetPrice == 0
+                ? ModLocalization.Translate("AutoTramLines.UI.Fleet.Price.Free", "Free ($0)")
+                : $"${targetPrice}";
             ProgressText = ModLocalization.Format("AutoTramLines.Status.AppliedTicketPrice",
-                "Updated ticket price to {0} on {1} lines in {2}.", $"${targetPrice}", updated, districtName);
+                "Updated ticket price to {0} on {1} lines in {2}.", priceLabel, updated, districtName);
+            CustomizationStatus = ProgressText;
             PlanRevision++;
-            log.Info($"Applied ticket price ${targetPrice} to {updated} existing tram line(s) in '{districtName}'.");
+            log.Info($"Applied ticket price {priceLabel} to {updated} existing tram line(s) in '{districtName}'.");
         }
 
         private int ForEachMatchingExistingTramLine(Entity districtFilter, Action<Entity> action)

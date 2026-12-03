@@ -190,10 +190,8 @@ namespace AutoTramLines
                 }
             }
 
-            foreach (var edgeEnt in edgesToMarkUpdated)
-            {
-                MarkEdgeAndNodesUpdated(edgeEnt);
-            }
+            if (edgesToMarkUpdated.Count > 0)
+                MarkEdgesUpdatedWithNodes(edgesToMarkUpdated);
 
             _pendingStopCursor = batchEnd;
             int total = math.max(1, uniqueStopsToBuild.Count);
@@ -885,8 +883,8 @@ namespace AutoTramLines
                 }
             }
 
-            foreach (var parentEdge in attachedEdges)
-                MarkEdgeAndNodesUpdated(parentEdge);
+            if (attachedEdges.Count > 0)
+                MarkEdgesUpdatedWithNodes(attachedEdges);
 
             for (int i = 0; i < stopEntities.Count; i++)
             {
@@ -963,8 +961,8 @@ namespace AutoTramLines
                             }
                         }
 
-                        foreach (var edge in edgesToRefresh)
-                            MarkEdgeAndNodesUpdated(edge);
+                        if (edgesToRefresh.Count > 0)
+                            MarkEdgesUpdatedWithNodes(edgesToRefresh);
                     }
 
                     RefreshRoutePathfinding(lineEnt, onlyBrokenSegments: hasBroken);
@@ -974,6 +972,7 @@ namespace AutoTramLines
 
             ProgressText = ModLocalization.Format("AutoTramLines.Status.RepairCompleted",
                 "Repaired tram lines: {0} routes inspected, {1} lines refreshed.", inspected, refreshed);
+            CustomizationStatus = ProgressText;
             PlanRevision++;
             log.Info($"RepairBrokenTramLines: {inspected} inspected, {refreshed} refreshed.");
         }

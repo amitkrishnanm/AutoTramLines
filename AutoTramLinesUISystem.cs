@@ -37,6 +37,8 @@ namespace AutoTramLines
         private ValueBinding<string> m_PlanJson;
         private ValueBinding<string> m_DiagnosticsJson;
         private ValueBinding<string> m_StatusMessage;
+        private ValueBinding<string> m_StopsOnlyStatus;
+        private ValueBinding<string> m_CustomizationStatus;
         private ValueBinding<float> m_BuildProgress;
         private ValueBinding<int> m_PlanSeed;
         private ValueBinding<string> m_DistrictsList;
@@ -94,6 +96,8 @@ namespace AutoTramLines
             AddBinding(m_PlanJson = new ValueBinding<string>(kGroup, "planJson", "[]"));
             AddBinding(m_DiagnosticsJson = new ValueBinding<string>(kGroup, "diagnosticsJson", "{}"));
             AddBinding(m_StatusMessage = new ValueBinding<string>(kGroup, "statusMessage", ""));
+            AddBinding(m_StopsOnlyStatus = new ValueBinding<string>(kGroup, "stopsOnlyStatus", ""));
+            AddBinding(m_CustomizationStatus = new ValueBinding<string>(kGroup, "customizationStatus", ""));
             AddBinding(m_BuildProgress = new ValueBinding<float>(kGroup, "buildProgress", 0f));
             AddBinding(m_PlanSeed = new ValueBinding<int>(kGroup, "planSeed", 1));
             AddBinding(m_DistrictsList = new ValueBinding<string>(kGroup, "districtsList", "[]"));
@@ -165,6 +169,7 @@ namespace AutoTramLines
             AddBinding(new TriggerBinding<int>(kGroup, "setTicketPrice", OnSetTicketPrice));
             AddBinding(new TriggerBinding(kGroup, "applyTramTypeToExisting", OnApplyTramTypeToExisting));
             AddBinding(new TriggerBinding(kGroup, "applyTicketPriceToExisting", OnApplyTicketPriceToExisting));
+            AddBinding(new TriggerBinding(kGroup, "resetSettings", OnResetSettings));
 
             SyncAllSettingsToUI();
         }
@@ -184,6 +189,8 @@ namespace AutoTramLines
             m_PlanJson.Update("[]");
             m_DiagnosticsJson.Update("{}");
             m_StatusMessage.Update("");
+            m_StopsOnlyStatus.Update("");
+            m_CustomizationStatus.Update("");
             m_BuildProgress.Update(0f);
             m_SelectedDistrict.Update(0);
 
@@ -203,6 +210,8 @@ namespace AutoTramLines
 
             m_PlanStatus.Update(gen.PlanStatus ?? "idle");
             m_StatusMessage.Update(gen.ProgressText ?? "");
+            m_StopsOnlyStatus.Update(gen.StopsOnlyStatus ?? "");
+            m_CustomizationStatus.Update(gen.CustomizationStatus ?? "");
             m_BuildProgress.Update(gen.ProgressPercent);
             m_PlanSeed.Update(math.max(1, gen.PlanVariantCounter));
 
@@ -240,11 +249,13 @@ namespace AutoTramLines
             var gen = GetGenerator();
             if (gen != null)
             {
+                gen.UpdateDiscoveredPrefabs();
                 gen.RequestRefreshDiagnostics();
                 m_TicketPriceMin.Update(gen.TicketPriceMin);
                 m_TicketPriceMax.Update(gen.TicketPriceMax);
                 m_TicketPriceGameDefault.Update(gen.TicketPriceGameDefault);
             }
+            SyncAllSettingsToUI();
             m_PanelVisible.Update(true);
         }
 
@@ -436,7 +447,7 @@ namespace AutoTramLines
         {
             var s = Mod.setting;
             if (s == null) return;
-            s.MaxRouteLength = math.clamp(meters, 1000, 40000);
+            s.MaxRouteLength = math.clamp(meters, 1000, 50000);
             s.Apply();
             m_MaxRouteLength?.Update(s.MaxRouteLength);
         }
@@ -445,7 +456,7 @@ namespace AutoTramLines
         {
             var s = Mod.setting;
             if (s == null) return;
-            s.DeadEndLengthThreshold = math.clamp(meters, 40, 1000);
+            s.DeadEndLengthThreshold = math.clamp(meters, 40, 2000);
             s.Apply();
             m_DeadEndThreshold?.Update(s.DeadEndLengthThreshold);
         }
@@ -476,6 +487,21 @@ namespace AutoTramLines
             s.DefaultTicketPrice = math.clamp(price, 0, math.max(1, maxP));
             s.Apply();
             m_DefaultTicketPrice?.Update(s.DefaultTicketPrice);
+        }
+
+        private void OnResetSettings()
+        {
+            var s = Mod.setting;
+            if (s == null) return;
+            s.SetDefaults();
+            s.Apply();
+            SyncAllSettingsToUI();
+            var gen = GetGenerator();
+            if (gen != null)
+            {
+                string resetMsg = ModLocalization.Translate("AutoTramLines.Status.SettingsReset", "Settings restored to default values.");
+                m_CustomizationStatus?.Update(resetMsg);
+            }
         }
 
         private void UpdateSettingBool(Action<Setting> setter, ValueBinding<bool> binding, bool val)

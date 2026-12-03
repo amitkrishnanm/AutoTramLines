@@ -32,6 +32,7 @@ namespace AutoTramLines
         public Dictionary<Entity, Entity> EdgeToNearestHub { get; } = new Dictionary<Entity, Entity>();
         public Dictionary<Entity, float> EdgeDistanceToHub { get; } = new Dictionary<Entity, float>();
         public HashSet<int> DeadEndStubEdgeIndices { get; } = new HashSet<int>();
+        public Dictionary<int, float> DeadEndStubLengthByEdge { get; } = new Dictionary<int, float>();
         public NetworkHealthSummary HealthSummary { get; private set; } = new NetworkHealthSummary();
 
         protected override void OnUpdate()
@@ -51,6 +52,7 @@ namespace AutoTramLines
             EdgeToNearestHub.Clear();
             EdgeDistanceToHub.Clear();
             DeadEndStubEdgeIndices.Clear();
+            DeadEndStubLengthByEdge.Clear();
 
             int edgeCount = _scanner.TramEdges.Count;
             int stateCount = _scanner.LaneStates.Count;
@@ -367,7 +369,7 @@ namespace AutoTramLines
                         Y = repEdge.MidPos.y,
                         Z = repEdge.MidPos.z,
                         LengthMeters = island.TotalLengthMeters,
-                        Title = ModLocalization.Format("AutoTramLines.Status.DiagIslandTitle", "Disconnected Track Island #{0}", disconnectedIslandDisplayNum),
+                        Title = ModLocalization.Format("AutoTramLines.Status.DiagIslandTitle", "Disconnected Track Area #{0}", disconnectedIslandDisplayNum),
                         Detail = ModLocalization.Format("AutoTramLines.Status.DiagIslandDetail", "{0} track segments ({1} km) have no reachable Tram Depot.", island.Edges.Count, km.ToString("0.00"))
                     });
                 }
@@ -411,6 +413,9 @@ namespace AutoTramLines
                     CollectStubNeighbors(cur.StartNode, stubVisited, q);
                     CollectStubNeighbors(cur.EndNode, stubVisited, q);
                 }
+
+                for (int b = 0; b < branchEdges.Count; b++)
+                    DeadEndStubLengthByEdge[branchEdges[b].EdgeIndex] = branchLength;
 
                 if (branchLength < 12f)
                     continue;
@@ -477,7 +482,7 @@ namespace AutoTramLines
             else if (summary.ReachableIslandCount == 0)
             {
                 summary.PrimaryWarning = ModLocalization.Format("AutoTramLines.Status.NoDepotConnection",
-                    "Built tram tracks exist ({0} island(s)), but none are connected to a Tram Depot.", summary.IslandCount);
+                    "Built tram tracks exist ({0} separate area(s)), but none are connected to a Tram Depot.", summary.IslandCount);
             }
 
             log.Info($"Track health: {summary.IslandCount} island(s) ({summary.ReachableIslandCount} with depot), {summary.DeadEndStubCount} dead-end stub(s), {summary.TwowayTerminusCount} two-way termini.");

@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import { bindValue, trigger, useValue } from "cs2/api";
-import { Panel, Icon, Scrollable, Tooltip, Portal } from "cs2/ui";
+import { Icon, Scrollable, Tooltip, ConfirmationDialog, Portal } from "cs2/ui";
 import { Checkbox } from "./components/Checkbox";
 import { useTranslation } from "./useTranslation";
 import styles from "./PlanPanel.module.scss";
@@ -83,6 +83,8 @@ const planStatusBinding = bindValue<string>("autoTramLines", "planStatus", "idle
 const planJsonBinding = bindValue<string>("autoTramLines", "planJson", "[]");
 const diagnosticsJsonBinding = bindValue<string>("autoTramLines", "diagnosticsJson", "{}");
 const statusMessageBinding = bindValue<string>("autoTramLines", "statusMessage", "");
+const stopsOnlyStatusBinding = bindValue<string>("autoTramLines", "stopsOnlyStatus", "");
+const customizationStatusBinding = bindValue<string>("autoTramLines", "customizationStatus", "");
 const buildProgressBinding = bindValue<number>("autoTramLines", "buildProgress", 0);
 const planSeedBinding = bindValue<number>("autoTramLines", "planSeed", 1);
 const districtsListBinding = bindValue<string>("autoTramLines", "districtsList", "[]");
@@ -108,6 +110,124 @@ const deadEndThresholdBinding = bindValue<number>("autoTramLines", "deadEndThres
 const connectHubsBinding = bindValue<boolean>("autoTramLines", "connectTransitHubs", false);
 const autoGenLoadBinding = bindValue<boolean>("autoTramLines", "autoGenerateOnLoad", false);
 const modVersionBinding = bindValue<string>("autoTramLines", "modVersion", "1.0.0");
+
+interface ToggleSwitchProps {
+    checked: boolean;
+    onChange: (val: boolean) => void;
+}
+
+const ToggleSwitch: React.FC<ToggleSwitchProps> = ({ checked, onChange }) => (
+    <button
+        type="button"
+        className={`${styles.toggleBtn} ${checked ? styles.toggleBtnOn : ""}`}
+        onClick={() => onChange(!checked)}
+    >
+        {checked ? "ON" : "OFF"}
+    </button>
+);
+
+interface SliderInputProps {
+    value: number;
+    min: number;
+    max: number;
+    step: number;
+    unit: string;
+    multiplier?: number;
+    onChange: (val: number) => void;
+}
+
+const SliderInput: React.FC<SliderInputProps> = ({
+    value,
+    min,
+    max,
+    step,
+    unit,
+    multiplier = 1,
+    onChange
+}) => {
+    const displayValue = multiplier !== 1 ? (value * multiplier).toFixed(1) : String(value);
+    const [textValue, setTextValue] = useState<string>(displayValue);
+    const [isFocused, setIsFocused] = useState(false);
+
+    useEffect(() => {
+        if (!isFocused) {
+            setTextValue(multiplier !== 1 ? (value * multiplier).toFixed(1) : String(value));
+        }
+    }, [value, isFocused, multiplier]);
+
+    const span = Math.max(1, max - min);
+    const percentage = Math.max(0, Math.min(100, ((value - min) / span) * 100));
+
+    const handleTrackMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+        const track = e.currentTarget.getBoundingClientRect();
+        const updateFromPos = (clientX: number) => {
+            const ratio = Math.max(0, Math.min(1, (clientX - track.left) / Math.max(1, track.width)));
+            const raw = min + ratio * (max - min);
+            const stepped = Math.round(raw / step) * step;
+            onChange(Math.max(min, Math.min(max, stepped)));
+        };
+
+        updateFromPos(e.clientX);
+        const onMouseMove = (ev: MouseEvent) => updateFromPos(ev.clientX);
+        const onMouseUp = () => {
+            window.removeEventListener("mousemove", onMouseMove);
+            window.removeEventListener("mouseup", onMouseUp);
+        };
+        window.addEventListener("mousemove", onMouseMove);
+        window.addEventListener("mouseup", onMouseUp);
+    };
+
+    const handleInputCommit = () => {
+        setIsFocused(false);
+        const num = parseFloat(textValue);
+        if (!isNaN(num)) {
+            const actualVal = multiplier !== 1 ? num / multiplier : num;
+            const stepped = Math.round(actualVal / step) * step;
+            const clamped = Math.max(min, Math.min(max, stepped));
+            onChange(clamped);
+            setTextValue(multiplier !== 1 ? (clamped * multiplier).toFixed(1) : String(clamped));
+        } else {
+            setTextValue(displayValue);
+        }
+    };
+
+    return (
+        <div className={styles.sliderControlContainer}>
+            <button
+                type="button"
+                className={styles.stepBtn}
+                onClick={() => onChange(Math.max(min, value - step))}
+            >
+                -
+            </button>
+            <div className={styles.sliderTrack} onMouseDown={handleTrackMouseDown}>
+                <div className={styles.sliderFill} style={{ width: `${percentage}%` }} />
+                <div className={styles.sliderThumb} style={{ left: `${percentage}%` }} />
+            </div>
+            <button
+                type="button"
+                className={styles.stepBtn}
+                onClick={() => onChange(Math.min(max, value + step))}
+            >
+                +
+            </button>
+            <div className={styles.sliderInputBox}>
+                <input
+                    type="text"
+                    className={styles.numericTextInput}
+                    value={textValue}
+                    onFocus={() => setIsFocused(true)}
+                    onChange={(e) => setTextValue(e.target.value)}
+                    onBlur={handleInputCommit}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter") handleInputCommit();
+                    }}
+                />
+                <span className={styles.unitLabel}>{unit}</span>
+            </div>
+        </div>
+    );
+};
 
 interface DistrictDropdownProps {
     districts: DistrictItem[];
@@ -256,6 +376,8 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const planJson = useValue(planJsonBinding);
     const diagnosticsJson = useValue(diagnosticsJsonBinding);
     const statusMessage = useValue(statusMessageBinding);
+    const stopsOnlyStatus = useValue(stopsOnlyStatusBinding);
+    const customizationStatus = useValue(customizationStatusBinding);
     const buildProgress = useValue(buildProgressBinding);
     const planSeed = useValue(planSeedBinding);
     const districtsJson = useValue(districtsListBinding);
@@ -285,14 +407,12 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     const [activeTab, setActiveTab] = useState<"lines" | "stops" | "settings">("lines");
     const [expandedRoutes, setExpandedRoutes] = useState<Record<number, boolean>>({});
     const [diagExpanded, setDiagExpanded] = useState(true);
-    const [showStopModelModal, setShowStopModelModal] = useState(false);
-    const [showFleetModal, setShowFleetModal] = useState(false);
     const [confirmModal, setConfirmModal] = useState<{ title: string; msg: string; action: () => void } | null>(null);
 
     // Draggable window coordinates
     const [pos, setPos] = useState<{ x: number; y: number }>(() => ({
-        x: Math.max(40, window.innerWidth - 650),
-        y: 85
+        x: Math.max(40, window.innerWidth - 600),
+        y: 88
     }));
     const draggingRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
@@ -316,6 +436,16 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             window.removeEventListener("mouseup", onMouseUp);
         };
     }, []);
+
+    useEffect(() => {
+        const kick = () => window.dispatchEvent(new Event("resize"));
+        const raf = requestAnimationFrame(kick);
+        const timer = setTimeout(kick, 60);
+        return () => {
+            cancelAnimationFrame(raf);
+            clearTimeout(timer);
+        };
+    }, [activeTab, planJson, stopModelsJson, tramVehiclesJson, diagExpanded]);
 
     const routes = useMemo<PlannedRoute[]>(() => {
         try {
@@ -452,6 +582,294 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
         }
     };
 
+    const selectStopModelKind = (sheltersOnly: boolean) => {
+        const matches = stopModels.filter(m => m.IsShelter === sheltersOnly).map(m => m.PrefabName);
+        if (matches.length === 0) return;
+        if (matches.length >= stopModels.length) {
+            trigger("autoTramLines", "setSelectedStopPrefab", "All");
+        } else {
+            trigger("autoTramLines", "setSelectedStopPrefab", matches.join(","));
+        }
+    };
+
+    const ticketPriceSummary = ticketPrice === 0 ? t("Fleet.Price.Free", "Free ($0)") : `$${ticketPrice}`;
+
+    const spacingPresets = [110, 175, 280, 450, 700, 1000];
+    const deadEndPresets = [100, 200, 250, 400, 600];
+    const routeLengthPresets = [5000, 10000, 15000, 20000, 30000];
+    const ticketPricePresets = useMemo(() => {
+        const maxP = Math.max(1, ticketPriceMax);
+        return [0, 5, 8, 10, 15, 20].filter(p => p <= maxP);
+    }, [ticketPriceMax]);
+
+    const renderFleetSummaryBanner = () => (
+        <div className={styles.settingsHintBanner}>
+            <div className={styles.settingsHintLeft}>
+                <div className={styles.settingsHintBadge}>
+                    <Icon src="Media/Game/Icons/Tram.svg" className={styles.settingsHintIcon} />
+                </div>
+                <div className={styles.settingsHintTexts}>
+                    <span className={styles.settingsHintTitle}>{t("Fleet.SummaryTitle", "Tram Vehicle & Ticket Price")}</span>
+                    <span className={styles.settingsHintDesc}>
+                        {t("Fleet.SummaryDesc", "Tram: {0} · Ticket: {1}", fleetSummaryLabel, ticketPriceSummary)}
+                    </span>
+                </div>
+            </div>
+            <button type="button" className={styles.secondaryBtn} onClick={() => setActiveTab("settings")}>
+                <Icon src="Media/Glyphs/Gear.svg" className={styles.maintBtnIcon} tinted={true} />
+                <span>{t("Fleet.ConfigureBtn", "Configure")}</span>
+            </button>
+        </div>
+    );
+
+    const renderTramVehicleGrid = () => (
+        <div className={styles.prefabGrid}>
+            <div
+                key="Default"
+                className={`${styles.prefabCard} ${selectedVehicleNames.length === 0 ? styles.prefabActive : ""}`}
+                onClick={() => trigger("autoTramLines", "setSelectedTramVehicles", "Default")}
+            >
+                <div className={styles.prefabThumbnail}>
+                    <div className={styles.prefabLogoWrapper}>
+                        <Icon src="Media/Game/Icons/Tram.svg" className={styles.prefabLogoIcon} />
+                    </div>
+                    <div className={`${styles.prefabCheckBadge} ${selectedVehicleNames.length === 0 ? styles.prefabCheckBadgeChecked : ""}`}>
+                        {selectedVehicleNames.length === 0 && <Icon src="Media/Glyphs/Checkmark.svg" className={styles.prefabCheckIcon} tinted={true} />}
+                    </div>
+                </div>
+                <div className={styles.prefabInfo}>
+                    <span className={styles.prefabName}>{t("Fleet.TramType.Auto", "Auto (Depot Default)")}</span>
+                    <span className={styles.prefabSubtitle}>{t("Fleet.TramType.AutoDesc", "Depots choose")}</span>
+                </div>
+                <span className={`${styles.prefabTag} ${selectedVehicleNames.length === 0 ? styles.prefabTagActive : ""}`}>
+                    {selectedVehicleNames.length === 0 ? t("Prefab.Active", "Active") : "Default"}
+                </span>
+            </div>
+            {tramVehicles.map(v => {
+                const active = selectedVehicleNames.includes(v.PrefabName);
+                const useImg = v.Thumbnail && (v.Thumbnail.startsWith("thumbnail://") || v.Thumbnail.startsWith("data:") || v.Thumbnail.endsWith(".png"));
+                const energyText = v.EnergyType === "Fuel"
+                    ? t("Fleet.TramType.Fuel", "Fuel")
+                    : t("Fleet.TramType.Electric", "Electric");
+                return (
+                    <div
+                        key={v.PrefabName}
+                        className={`${styles.prefabCard} ${active ? styles.prefabActive : ""}`}
+                        onClick={() => toggleTramVehicleOption(v.PrefabName)}
+                    >
+                        <div className={styles.prefabThumbnail}>
+                            {useImg ? (
+                                <img src={v.Thumbnail} className={styles.prefabModelImg} alt={v.Title} />
+                            ) : (
+                                <div className={styles.prefabLogoWrapper}>
+                                    <Icon src={v.Thumbnail || "Media/Game/Icons/Tram.svg"} className={styles.prefabLogoIcon} />
+                                </div>
+                            )}
+                            <div className={`${styles.prefabCheckBadge} ${active ? styles.prefabCheckBadgeChecked : ""}`}>
+                                {active && <Icon src="Media/Glyphs/Checkmark.svg" className={styles.prefabCheckIcon} tinted={true} />}
+                            </div>
+                        </div>
+                        <div className={styles.prefabInfo}>
+                            <span className={styles.prefabName}>{v.Title}</span>
+                            <span className={styles.prefabSubtitle}>{t("Fleet.TramType.CapacityEnergy", "{0} pax · {1}", v.Capacity, energyText)}</span>
+                        </div>
+                        <span className={`${styles.prefabTag} ${active ? styles.prefabTagActive : ""}`}>
+                            {active ? t("Prefab.Active", "Active") : v.PrefabName}
+                        </span>
+                    </div>
+                );
+            })}
+        </div>
+    );
+
+    const renderStopModelsCard = () => (
+        <div className={styles.card}>
+            <div className={styles.prefabSectionHeader}>
+                <div className={styles.rowStart} style={{ flexWrap: "wrap", gap: "4rem" }}>
+                    <span className={styles.cardTitle}>{t("Prefab.Models", "Tram Stop Models")}</span>
+                    <span className={styles.prefabCounterBadge}>{stopModelSummary}</span>
+                </div>
+                <div className={styles.prefabQuickActions}>
+                    <button type="button" className={styles.prefabQuickBtn} onClick={() => selectStopModelKind(true)}>
+                        {t("Prefab.SheltersOnly", "Shelters")}
+                    </button>
+                    <button type="button" className={styles.prefabQuickBtn} onClick={() => selectStopModelKind(false)}>
+                        {t("Prefab.SignsOnly", "Signs")}
+                    </button>
+                    <button
+                        type="button"
+                        className={styles.prefabQuickBtn}
+                        onClick={() => trigger("autoTramLines", "setSelectedStopPrefab", "All")}
+                        disabled={stopModels.length > 0 && selectedStopSet.size >= stopModels.length}
+                    >
+                        {t("Prefab.SelectAll", "Select All")}
+                    </button>
+                </div>
+            </div>
+            <div className={styles.hint}>{t("Prefab.Desc", "Select which tram stop models to spawn. Multiple selections will be mixed along routes.")}</div>
+            <div className={styles.prefabGrid}>
+                {stopModels.map(m => {
+                    const active = selectedStopSet.has(m.PrefabName);
+                    const useImg = m.Thumbnail && (m.Thumbnail.startsWith("thumbnail://") || m.Thumbnail.startsWith("data:") || m.Thumbnail.endsWith(".png"));
+                    return (
+                        <div
+                            key={m.PrefabName}
+                            className={`${styles.prefabCard} ${active ? styles.prefabActive : ""}`}
+                            onClick={() => toggleStopModelOption(m.PrefabName)}
+                        >
+                            <div className={styles.prefabThumbnail}>
+                                {useImg ? (
+                                    <img src={m.Thumbnail} className={styles.prefabModelImg} alt={m.Title} />
+                                ) : (
+                                    <div className={styles.prefabLogoWrapper}>
+                                        <Icon src={m.Thumbnail || "Media/Game/Icons/TramStop.svg"} className={styles.prefabLogoIcon} />
+                                    </div>
+                                )}
+                                <div className={`${styles.prefabCheckBadge} ${active ? styles.prefabCheckBadgeChecked : ""}`}>
+                                    {active && <Icon src="Media/Glyphs/Checkmark.svg" className={styles.prefabCheckIcon} tinted={true} />}
+                                </div>
+                            </div>
+                            <div className={styles.prefabInfo}>
+                                <span className={styles.prefabName}>{m.Title}</span>
+                                <span className={styles.prefabSubtitle}>{m.Subtitle}</span>
+                            </div>
+                            <span className={`${styles.prefabTag} ${active ? styles.prefabTagActive : (m.IsCustom ? styles.prefabTagCustom : "")}`}>
+                                {active ? t("Prefab.Active", "Active") : m.PrefabName}
+                            </span>
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
+    );
+
+    const renderStopDensityAndRulesCard = (isStopsTab: boolean) => (
+        <div className={styles.card}>
+            <div className={styles.cardTitle}>
+                {isStopsTab
+                    ? t("Stops.DensityGroup", "Stop Density & Spacing")
+                    : t("Settings.Defaults", "Default Stop Placement & Spacing")}
+            </div>
+
+            <div className={styles.settingRow}>
+                <div className={styles.settingTextCol}>
+                    <span className={styles.settingLabel}>
+                        {isStopsTab ? t("Stops.Density", "Stop Density") : t("Settings.Density", "Tram Stop Density")}
+                    </span>
+                    <span className={styles.hint}>
+                        {isStopsTab
+                            ? t("Stops.Density.Desc", "Corridor placement frequency along tram tracks.")
+                            : t("Settings.Density.Desc", "Preset stop spacing or custom target distance along tracks.")}
+                    </span>
+                </div>
+                <div className={styles.presetRow}>
+                    {(["Balanced", "Dense", "Ultra", "Low", "Custom"] as const).map(mode => (
+                        <button
+                            key={mode}
+                            type="button"
+                            className={`${styles.presetBtn} ${stopDensity === mode ? styles.presetBtnActive : ""}`}
+                            onClick={() => trigger("autoTramLines", "setStopDensity", mode)}
+                        >
+                            {t(`Density.${mode}`, mode)}
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            <div className={styles.sliderRow}>
+                <div className={styles.settingTextCol}>
+                    <div className={styles.rowStart} style={{ flexWrap: "wrap", gap: "6rem" }}>
+                        <span className={styles.settingLabel}>{t("Spacing.Title", "Target Stop Spacing")}</span>
+                        <span className={styles.prefabCounterBadge}>{targetStopSpacing} m</span>
+                    </div>
+                    <span className={styles.hint}>
+                        {isStopsTab
+                            ? t("Stops.Spacing.Desc", "Spacing interval between tram stops along track corridors.")
+                            : t("Settings.Spacing.Desc", "Distance between tram stops along rail corridors.")}
+                    </span>
+                </div>
+                <SliderInput
+                    value={targetStopSpacing || 280}
+                    min={60}
+                    max={1000}
+                    step={10}
+                    unit="m"
+                    onChange={(val) => trigger("autoTramLines", "setTargetStopSpacing", val)}
+                />
+                <div className={styles.presetGroup}>
+                    {spacingPresets.map(dist => (
+                        <button
+                            key={dist}
+                            type="button"
+                            className={`${styles.presetChipBtn} ${targetStopSpacing === dist ? styles.presetChipActive : ""}`}
+                            onClick={() => trigger("autoTramLines", "setTargetStopSpacing", dist)}
+                        >
+                            {dist}m
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            <div className={styles.settingRow}>
+                <div className={styles.settingTextCol}>
+                    <span className={styles.labelStrong}>{t("Settings.PreferMedian", "Prefer Median Platforms")}</span>
+                    <span className={styles.labelHint}>{t("Settings.PreferMedian.Desc", "Prefer center median platforms on divided streets when wide enough; otherwise use outer sidewalks.")}</span>
+                </div>
+                <ToggleSwitch
+                    checked={preferMedian}
+                    onChange={(v) => trigger("autoTramLines", "setPreferMedianStops", v)}
+                />
+            </div>
+
+            <div className={styles.settingRow}>
+                <div className={styles.settingTextCol}>
+                    <span className={styles.labelStrong}>{t("DeadEnd.Title", "Trim & Skip Double-Track Dead Ends")}</span>
+                    <span className={styles.labelHint}>
+                        {isStopsTab
+                            ? t("Stops.DeadEnd.Desc", "Skip short double-track dead-end stubs without turning loops during standalone stop placement.")
+                            : t("Settings.DeadEnd.Desc", "Trim unreachable double-track dead-end stubs that cannot reverse without a loop.")}
+                    </span>
+                </div>
+                <ToggleSwitch
+                    checked={skipDeadEnds}
+                    onChange={(v) => trigger("autoTramLines", "setSkipDeadEnds", v)}
+                />
+            </div>
+
+            {skipDeadEnds && (
+                <div className={styles.sliderRow}>
+                    <div className={styles.settingTextCol}>
+                        <div className={styles.rowStart} style={{ flexWrap: "wrap", gap: "6rem" }}>
+                            <span className={styles.settingLabel}>{t("DeadEnd.Threshold", "Long Dead-End Threshold")}</span>
+                            <span className={styles.prefabCounterBadge}>{deadEndThreshold} m</span>
+                        </div>
+                        <span className={styles.hint}>{t("DeadEnd.Threshold.Desc", "Allow standalone stops on double-track dead-end corridors exceeding this length (e.g., while awaiting a loop).")}</span>
+                    </div>
+                    <SliderInput
+                        value={deadEndThreshold || 250}
+                        min={40}
+                        max={2000}
+                        step={25}
+                        unit="m"
+                        onChange={(val) => trigger("autoTramLines", "setDeadEndThreshold", val)}
+                    />
+                    <div className={styles.presetGroup}>
+                        {deadEndPresets.map(dist => (
+                            <button
+                                key={dist}
+                                type="button"
+                                className={`${styles.presetChipBtn} ${deadEndThreshold === dist ? styles.presetChipActive : ""}`}
+                                onClick={() => trigger("autoTramLines", "setDeadEndThreshold", dist)}
+                            >
+                                {dist}m
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+
     const lineTypeLabel = (lineType: string) => {
         if (lineType === "Pendulum") return t("Route.Type.Pendulum", "Shuttle");
         if (lineType === "HubShuttle") return t("Route.Type.HubShuttle", "Hub Express");
@@ -459,14 +877,15 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     };
 
     return (
-        <Panel
-            className={styles.panel}
-            style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-            header={
+        <>
+            <div
+                className={styles.panel}
+                style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+            >
                 <div
                     className={styles.header}
                     onMouseDown={(e) => {
-                        if (e.button !== 0) return;
+                        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
                         draggingRef.current = {
                             startX: e.clientX,
                             startY: e.clientY,
@@ -478,17 +897,16 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     <div className={styles.headerTitleGroup}>
                         <Icon src="Media/Game/Icons/Tram.svg" className={styles.headerIcon} />
                         <span className={styles.headerText}>{t("Header.Title", "Auto Tram Lines")}</span>
+                        <span className={styles.versionTag}>v{modVersion}</span>
                         {planStatus === "ready" && (
                             <span className={styles.badge}>{t("Header.Variant", "Variant #{0}", planSeed)}</span>
                         )}
                     </div>
                     <button type="button" className={styles.closeBtn} onClick={onClose}>
-                        <Icon src="Media/Glyphs/Close.svg" className={styles.closeIcon} tinted={true} />
+                        ×
                     </button>
                 </div>
-            }
-        >
-            <ErrorBoundary t={t}>
+                <ErrorBoundary t={t}>
                 <div className={styles.tabBar}>
                     <button
                         type="button"
@@ -516,70 +934,114 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <div className={styles.content}>
                     {activeTab === "lines" && (
                         <>
-                            <div className={styles.rowBetween}>
-                                <div>
-                                    <div className={styles.settingLabel}>{t("District.Label", "District Area Scope")}</div>
-                                    <div className={styles.hint}>{t("District.Hint.Plan", "Choose a specific district to plan tram lines for, or plan citywide")}</div>
+                            {/* Network / Plan Stats Strip (AutoMailBoxes style) */}
+                            <div className={styles.statsRow}>
+                                <div className={styles.statCard}>
+                                    <span className={`${styles.statValue} ${styles.statInfo}`}>
+                                        {routes.length > 0 ? stats.lines : (diagnostics?.ExistingLineCount ?? 0)}
+                                    </span>
+                                    <span className={styles.statLabel}>
+                                        {routes.length > 0 ? t("Stats.SelectedLines", "Selected Lines") : t("Stats.ExistingLines", "Active Lines")}
+                                    </span>
                                 </div>
-                                <DistrictDropdown
-                                    districts={districts}
-                                    selectedId={selectedDistrict}
-                                    onSelect={(id) => trigger("autoTramLines", "setSelectedDistrict", id)}
-                                    t={t}
-                                />
+                                <div className={styles.statCard}>
+                                    <span className={`${styles.statValue} ${routes.length > 0 ? styles.statGood : ""}`}>
+                                        {routes.length > 0 ? stats.stops : (diagnostics?.ExistingStopCount ?? 0)}
+                                    </span>
+                                    <span className={styles.statLabel}>
+                                        {routes.length > 0 ? t("Stats.ActiveStops", "Active Stops") : t("Stats.ExistingStops", "Tram Stops")}
+                                    </span>
+                                </div>
+                                <div className={styles.statCard}>
+                                    <span className={`${styles.statValue} ${routes.length === 0 && (diagnostics?.TramDepotCount ?? 0) > 0 ? styles.statGood : routes.length === 0 ? styles.statWarn : ""}`}>
+                                        {routes.length > 0 ? t("Stats.DistanceKm", "{0} km", stats.km) : (diagnostics?.TramDepotCount ?? 0)}
+                                    </span>
+                                    <span className={styles.statLabel}>
+                                        {routes.length > 0 ? t("Stats.Coverage", "Track Length") : t("Stats.Depots", "Depots")}
+                                    </span>
+                                </div>
+                                <div className={styles.statCard}>
+                                    <span className={`${styles.statValue} ${(diagnostics?.DeadEndStubCount ?? 0) === 0 && (diagnostics?.DisconnectedIslandCount ?? 0) === 0 ? styles.statGood : styles.statWarn}`}>
+                                        {(diagnostics?.DeadEndStubCount ?? 0) + (diagnostics?.DisconnectedIslandCount ?? 0)}
+                                    </span>
+                                    <span className={styles.statLabel}>
+                                        {t("Stats.Issues", "Issues")}
+                                    </span>
+                                </div>
                             </div>
 
-                            <div className={styles.actionsRow}>
-                                <Tooltip tooltip={t("Plan.Calculate", "Calculate Tram Plan")}>
-                                    <button
-                                        type="button"
-                                        className={styles.primaryBtn}
-                                        disabled={isBusy}
-                                        onClick={() => trigger("autoTramLines", "calculatePlan")}
-                                    >
-                                        {planStatus === "planning"
-                                            ? t("Action.Planning", "Planning...")
-                                            : t("Plan.Calculate", "Calculate Tram Plan")}
-                                    </button>
-                                </Tooltip>
+                            <div className={styles.section}>
+                                <div className={styles.fieldRow}>
+                                    <div className={styles.settingTextCol}>
+                                        <span className={styles.fieldLabel}>{t("District.Label", "District Area Scope")}</span>
+                                        <span className={styles.hint}>
+                                            {routes.length > 0
+                                                ? t("District.Hint.Current", "Currently scoped district for planned tram lines")
+                                                : t("District.Hint.Plan", "Choose a specific district to plan tram lines for, or plan citywide")}
+                                        </span>
+                                    </div>
+                                    <DistrictDropdown
+                                        districts={districts}
+                                        selectedId={selectedDistrict}
+                                        onSelect={(id) => trigger("autoTramLines", "setSelectedDistrict", id)}
+                                        t={t}
+                                    />
+                                </div>
 
-                                {routes.length > 0 && (
-                                    <>
-                                        <Tooltip tooltip={t("Action.NewPlan.Tooltip", "Calculate an alternative layout with different loop and shuttle pairings")}>
+                                <div className={styles.actionsRow}>
+                                    {routes.length === 0 ? (
+                                        <Tooltip tooltip={t("Plan.Calculate", "Calculate Tram Plan")}>
                                             <button
                                                 type="button"
-                                                className={styles.secondaryBtn}
+                                                className={`${styles.primaryBtn} ${styles.btnFlex}`}
                                                 disabled={isBusy}
-                                                onClick={() => trigger("autoTramLines", "newAlternativePlan")}
+                                                onClick={() => trigger("autoTramLines", "calculatePlan")}
                                             >
-                                                {t("Action.NewPlan", "New Plan")}
+                                                {planStatus === "planning"
+                                                    ? t("Action.Planning", "Planning...")
+                                                    : t("Plan.Calculate", "Calculate Tram Plan")}
                                             </button>
                                         </Tooltip>
-                                        <Tooltip tooltip={t("Action.Build.Tooltip", "Construct only the enabled tram lines and checked stops")}>
-                                            <button
-                                                type="button"
-                                                className={styles.successBtn}
-                                                disabled={isBusy || stats.lines === 0}
-                                                onClick={() => trigger("autoTramLines", "buildPlan")}
-                                            >
-                                                {planStatus === "building"
-                                                    ? t("Action.Building", "Building...")
-                                                    : t("Action.BuildSelected", "Build Selected ({0})", stats.lines)}
-                                            </button>
-                                        </Tooltip>
-                                        <Tooltip tooltip={t("Action.Discard.Tooltip", "Discard current plan without placing any stops or lines")}>
-                                            <button
-                                                type="button"
-                                                className={styles.secondaryBtn}
-                                                disabled={isBusy}
-                                                onClick={() => trigger("autoTramLines", "discardPlan")}
-                                            >
-                                                {t("Action.Discard", "Discard")}
-                                            </button>
-                                        </Tooltip>
-                                    </>
-                                )}
+                                    ) : (
+                                        <>
+                                            <Tooltip tooltip={t("Action.NewPlan.Tooltip", "Calculate an alternative layout with different loop and shuttle pairings")}>
+                                                <button
+                                                    type="button"
+                                                    className={`${styles.secondaryBtn} ${styles.btnFlex}`}
+                                                    disabled={isBusy}
+                                                    onClick={() => trigger("autoTramLines", "newAlternativePlan")}
+                                                >
+                                                    {t("Action.NewPlan", "New Plan")}
+                                                </button>
+                                            </Tooltip>
+                                            <Tooltip tooltip={t("Action.Discard.Tooltip", "Discard current plan without placing any stops or lines")}>
+                                                <button
+                                                    type="button"
+                                                    className={`${styles.secondaryBtn} ${styles.btnFlex}`}
+                                                    disabled={isBusy}
+                                                    onClick={() => trigger("autoTramLines", "discardPlan")}
+                                                >
+                                                    {t("Action.Discard", "Discard")}
+                                                </button>
+                                            </Tooltip>
+                                            <Tooltip tooltip={t("Action.Build.Tooltip", "Construct only the enabled tram lines and checked stops")}>
+                                                <button
+                                                    type="button"
+                                                    className={`${styles.successBtn} ${styles.btnBuildFlex}`}
+                                                    disabled={isBusy || stats.lines === 0}
+                                                    onClick={() => trigger("autoTramLines", "buildPlan")}
+                                                >
+                                                    {planStatus === "building"
+                                                        ? t("Action.Building", "Building...")
+                                                        : t("Action.BuildSelected", "Build Selected ({0})", stats.lines)}
+                                                </button>
+                                            </Tooltip>
+                                        </>
+                                    )}
+                                </div>
                             </div>
+
+                            {renderFleetSummaryBanner()}
 
                             {isBusy && (
                                 <div className={styles.progressTrack}>
@@ -593,20 +1055,27 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                                 </div>
                             )}
 
-                            <Scrollable vertical trackVisibility="scrollable" className={styles.scrollArea}>
+                            <Scrollable vertical trackVisibility="always" key="lines-scroll" className={styles.scrollArea}>
                                 <div className={styles.scrollInner}>
                                     {diagnostics && (
                                         <div className={styles.healthCard}>
                                             <div className={styles.healthHeader} onClick={() => setDiagExpanded(!diagExpanded)}>
                                                 <span className={styles.healthMeta}>
-                                                    {t("Diagnostics.Header", "Track Network Health ({0} islands · {1} depots)", diagnostics.IslandCount, diagnostics.TramDepotCount)}
+                                                    {t("Diagnostics.HeaderStatus", "Track Network Health ({0} · {1} {2})",
+                                                        diagnostics.TrackEdgeCount === 0
+                                                            ? t("Diagnostics.NoTracks", "No tram tracks")
+                                                            : (diagnostics.IslandCount <= 1 && diagnostics.DisconnectedIslandCount === 0)
+                                                            ? t("Diagnostics.Connected", "Connected")
+                                                            : t("Diagnostics.SeparateNetworks", "{0} separate networks", diagnostics.IslandCount),
+                                                        diagnostics.TramDepotCount,
+                                                        diagnostics.TramDepotCount === 1 ? t("Diagnostics.DepotSingular", "depot") : t("Diagnostics.DepotPlural", "depots"))}
                                                 </span>
                                                 <div className={styles.rowStart}>
                                                     {diagnostics.DeadEndStubCount === 0 && diagnostics.DisconnectedIslandCount === 0 && diagnostics.CanPlan && (
                                                         <span className={styles.diagPillGood}>OK</span>
                                                     )}
                                                     {diagnostics.DisconnectedIslandCount > 0 && (
-                                                        <span className={styles.diagPillErr}>{diagnostics.DisconnectedIslandCount} {t("Diagnostics.IslandBadge", "Disconnected Island")}</span>
+                                                        <span className={styles.diagPillErr}>{diagnostics.DisconnectedIslandCount} {t("Diagnostics.IslandBadge", "Disconnected Area")}</span>
                                                     )}
                                                     {diagnostics.DeadEndStubCount > 0 && (
                                                         <span className={styles.diagPillWarn}>{diagnostics.DeadEndStubCount} {t("Diagnostics.DeadEndBadge", "Dead-End Stub")}</span>
@@ -630,7 +1099,7 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                                                                 </div>
                                                                 <span className={item.Kind === "DisconnectedIsland" ? styles.diagPillErr : styles.diagPillWarn}>
                                                                     {item.Kind === "DisconnectedIsland"
-                                                                        ? t("Diagnostics.IslandBadge", "Disconnected Island")
+                                                                        ? t("Diagnostics.IslandBadge", "Disconnected Area")
                                                                         : t("Diagnostics.DeadEndBadge", "Dead-End Stub")}
                                                                 </span>
                                                             </div>
@@ -649,21 +1118,6 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
 
                                     {routes.length > 0 ? (
                                         <>
-                                            <div className={styles.statsGrid}>
-                                                <div className={styles.statBox}>
-                                                    <span className={styles.statValue}>{stats.lines}</span>
-                                                    <span className={styles.statLabel}>{t("Stats.SelectedLines", "Selected Lines")}</span>
-                                                </div>
-                                                <div className={styles.statBox}>
-                                                    <span className={styles.statValue}>{stats.stops}</span>
-                                                    <span className={styles.statLabel}>{t("Stats.ActiveStops", "Active Stops")}</span>
-                                                </div>
-                                                <div className={styles.statBox}>
-                                                    <span className={styles.statValue}>{t("Stats.DistanceKm", "{0} km", stats.km)}</span>
-                                                    <span className={styles.statLabel}>{t("Stats.Coverage", "Track Length")}</span>
-                                                </div>
-                                            </div>
-
                                             {routes.map(route => {
                                                 const isExpanded = !!expandedRoutes[route.RouteId];
                                                 const lenKm = ((route.TotalLengthMeters || 0) / 1000).toFixed(1);
@@ -741,16 +1195,20 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                                                     {t("Plan.None.Desc", "Select a district scope and click below to scan your existing tram tracks and preview proposed lines before building.")}
                                                 </div>
                                             </div>
-                                            <div className={styles.card}>
-                                                <div className={styles.rowBetween}>
-                                                    <div style={{ flex: 1 }}>
-                                                        <div className={styles.settingLabel}>{t("Plan.StopsOnly.Title", "Need Tram Stops Only?")}</div>
-                                                        <div className={styles.hint}>{t("Plan.StopsOnly.Desc", "Switch to the Stops tab to place tram stops without automated routes.")}</div>
+                                            <div className={styles.settingsHintBanner}>
+                                                <div className={styles.settingsHintLeft}>
+                                                    <div className={styles.settingsHintBadge}>
+                                                        <Icon src="Media/Game/Icons/TramStop.svg" className={styles.settingsHintIcon} />
                                                     </div>
-                                                    <button type="button" className={styles.secondaryBtn} onClick={() => setActiveTab("stops")}>
-                                                        {t("Plan.StopsOnly.Button", "Stops Tab")}
-                                                    </button>
+                                                    <div className={styles.settingsHintTexts}>
+                                                        <span className={styles.settingsHintTitle}>{t("Plan.StopsOnly.Title", "Need Tram Stops Only?")}</span>
+                                                        <span className={styles.settingsHintDesc}>{t("Plan.StopsOnly.Desc", "Switch to the Stops tab to place tram stops without automated routes.")}</span>
+                                                    </div>
                                                 </div>
+                                                <button type="button" className={styles.secondaryBtn} onClick={() => setActiveTab("stops")}>
+                                                    <Icon src="Media/Game/Icons/TramStop.svg" className={styles.maintBtnIcon} />
+                                                    <span>{t("Plan.StopsOnly.Button", "Stops Tab")}</span>
+                                                </button>
                                             </div>
                                         </>
                                     )}
@@ -760,17 +1218,21 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     )}
 
                     {activeTab === "stops" && (
-                        <Scrollable vertical trackVisibility="scrollable" className={styles.scrollArea}>
+                        <Scrollable vertical trackVisibility="always" key="stops-scroll" className={styles.scrollArea}>
                             <div className={styles.scrollInner}>
-                                <div className={styles.statusBanner}>
-                                    {t("Stops.Banner", "Generate tram stops along existing tram tracks and tram-enabled roads without drawing routes. Place stops across your district and assign lines manually whenever you are ready.")}
+                                <div className={styles.infoBanner}>
+                                    <Icon src="Media/Game/Icons/TramStop.svg" className={styles.headerIcon} />
+                                    <span>
+                                        {t("Stops.Banner", "Generate tram stops along existing tram tracks and tram-enabled roads without drawing routes. Place stops across your district and assign lines manually whenever you are ready.")}
+                                    </span>
                                 </div>
 
-                                <div className={styles.card}>
-                                    <div className={styles.rowBetween}>
-                                        <div>
-                                            <div className={styles.settingLabel}>{t("Stops.TargetDistrict", "Target District / Area")}</div>
-                                            <div className={styles.hint}>{t("District.Hint.Stops", "Scope tram stop placement and cleanup to a specific district or citywide")}</div>
+                                <div className={styles.section}>
+                                    <div className={styles.cardTitle}>{t("Stops.TargetDistrict", "Target District / Area")}</div>
+                                    <div className={styles.fieldRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.fieldLabel}>{t("District.Label", "District Area Scope")}</span>
+                                            <span className={styles.hint}>{t("District.Hint.Stops", "Scope tram stop placement and cleanup to a specific district or citywide")}</span>
                                         </div>
                                         <DistrictDropdown
                                             districts={districts}
@@ -781,104 +1243,183 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                                     </div>
                                 </div>
 
-                                <div className={styles.card}>
-                                    <div className={styles.cardTitle}>{t("Stops.DensityGroup", "Stop Density & Spacing")}</div>
-                                    <div className={styles.presetRow}>
-                                        {(["Balanced", "Dense", "Ultra", "Low", "Custom"] as const).map(mode => (
-                                            <button
-                                                key={mode}
-                                                type="button"
-                                                className={`${styles.presetBtn} ${stopDensity === mode ? styles.presetBtnActive : ""}`}
-                                                onClick={() => trigger("autoTramLines", "setStopDensity", mode)}
-                                            >
-                                                {t(`Density.${mode}`, mode)}
-                                            </button>
-                                        ))}
-                                    </div>
+                                {renderStopDensityAndRulesCard(true)}
 
-                                    <div className={styles.sliderRow}>
-                                        <div className={styles.rowBetween}>
-                                            <span className={styles.settingLabel}>{t("Spacing.Title", "Target Stop Spacing")}</span>
-                                            <span className={styles.badge}>{targetStopSpacing} m</span>
-                                        </div>
-                                        <input
-                                            type="range"
-                                            min={60}
-                                            max={1000}
-                                            step={10}
-                                            value={targetStopSpacing}
-                                            className={styles.sliderInput}
-                                            onChange={(e) => trigger("autoTramLines", "setTargetStopSpacing", Number(e.target.value))}
-                                        />
-                                        <div className={styles.hint}>{t("Stops.Spacing.Desc", "Spacing interval between tram stops along track corridors.")}</div>
-                                    </div>
-
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.PreferMedian", "Prefer Median Platforms")}</span>
-                                            <span className={styles.hint}>{t("Settings.PreferMedian.Desc", "Prefer center median platforms on divided streets when wide enough; otherwise use outer sidewalks.")}</span>
-                                        </div>
-                                        <Checkbox
-                                            isChecked={preferMedian}
-                                            onValueToggle={(v) => trigger("autoTramLines", "setPreferMedianStops", v)}
-                                        />
-                                    </div>
-
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("DeadEnd.Title", "Trim & Skip Double-Track Dead Ends")}</span>
-                                            <span className={styles.hint}>{t("Stops.DeadEnd.Desc", "Report double-track dead-end stubs needing loops and exclude them from stop placement.")}</span>
-                                        </div>
-                                        <Checkbox
-                                            isChecked={skipDeadEnds}
-                                            onValueToggle={(v) => trigger("autoTramLines", "setSkipDeadEnds", v)}
-                                        />
-                                    </div>
-                                </div>
+                                {renderStopModelsCard()}
 
                                 <div className={styles.card}>
                                     <div className={styles.cardTitle}>{t("Stops.Actions", "Stops Generator Actions")}</div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Stops.Place.Title", "Place Tram Stops in Area")}</span>
-                                            <span className={styles.hint}>{t("Stops.Place.Desc", "Place median or curbside tram stops along existing tram tracks in {0} without creating lines.", selectedDistrictName)}</span>
+                                    <div className={styles.actionGrid}>
+                                        <div className={styles.actionCard}>
+                                            <div className={styles.actionCardLeft}>
+                                                <div className={`${styles.actionBadge} ${styles.actionBadgeScan}`}>
+                                                    <Icon src="Media/Game/Icons/TramStop.svg" className={styles.actionBadgeIcon} />
+                                                </div>
+                                                <div className={styles.actionCardTexts}>
+                                                    <span className={styles.actionCardTitle}>{t("Stops.Place.Title", "Place Tram Stops in Area")}</span>
+                                                    <span className={styles.actionCardDesc}>{t("Stops.Place.Desc", "Place median or curbside tram stops along existing tram tracks in {0} without creating lines.", selectedDistrictName)}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.maintBtn} ${styles.scanBtn}`}
+                                                onClick={() => trigger("autoTramLines", "placeStopsOnly")}
+                                            >
+                                                <Icon src="Media/Game/Icons/TramStop.svg" className={styles.maintBtnIcon} />
+                                                <span>{t("Stops.Place.Button", "Place Stops")}</span>
+                                            </button>
                                         </div>
-                                        <button
-                                            type="button"
-                                            className={styles.primaryBtn}
-                                            onClick={() => trigger("autoTramLines", "placeStopsOnly")}
-                                        >
-                                            {t("Stops.Place.Button", "Place Stops")}
-                                        </button>
-                                    </div>
 
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Stops.Clear.Title", "Clear Unused Tram Stops")}</span>
-                                            <span className={styles.hint}>{t("Stops.Clear.Desc", "Remove orphaned trackside tram stops in {0} that have no active tram lines.", selectedDistrictName)}</span>
+                                        <div className={styles.actionCard}>
+                                            <div className={styles.actionCardLeft}>
+                                                <div className={`${styles.actionBadge} ${styles.actionBadgeDelete}`}>
+                                                    <Icon src="Media/Glyphs/Trash.svg" className={styles.actionBadgeIcon} tinted={true} />
+                                                </div>
+                                                <div className={styles.actionCardTexts}>
+                                                    <span className={styles.actionCardTitle}>{t("Stops.Clear.Title", "Clear Unused Tram Stops")}</span>
+                                                    <span className={styles.actionCardDesc}>{t("Stops.Clear.Desc", "Remove orphaned trackside tram stops in {0} that have no active tram lines.", selectedDistrictName)}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.maintBtn} ${styles.deleteBtn}`}
+                                                onClick={() => setConfirmModal({
+                                                    title: t("Stops.Clear.ConfirmTitle", "Clear Unused Tram Stops"),
+                                                    msg: t("Stops.Clear.ConfirmMsg", "Remove all roadside and trackside tram stops in \"{0}\" that are not currently assigned to any tram line? Tram stations and depots will be preserved.", selectedDistrictName),
+                                                    action: () => trigger("autoTramLines", "clearUnusedStops")
+                                                })}
+                                            >
+                                                <Icon src="Media/Glyphs/Trash.svg" className={styles.maintBtnIcon} tinted={true} />
+                                                <span>{t("Stops.Clear.Button", "Clear Unused")}</span>
+                                            </button>
                                         </div>
-                                        <button
-                                            type="button"
-                                            className={styles.secondaryBtn}
-                                            onClick={() => setConfirmModal({
-                                                title: t("Stops.Clear.ConfirmTitle", "Clear Unused Tram Stops"),
-                                                msg: t("Stops.Clear.ConfirmMsg", "Remove all roadside and trackside tram stops in \"{0}\" that are not currently assigned to any tram line? Tram stations and depots will be preserved.", selectedDistrictName),
-                                                action: () => trigger("autoTramLines", "clearUnusedStops")
-                                            })}
-                                        >
-                                            {t("Stops.Clear.Button", "Clear Unused")}
-                                        </button>
                                     </div>
                                 </div>
 
-                                {statusMessage && <div className={styles.statusBanner}>{statusMessage}</div>}
+                                {stopsOnlyStatus && <div className={styles.successBanner}>{stopsOnlyStatus}</div>}
                             </div>
                         </Scrollable>
                     )}
 
                     {activeTab === "settings" && (
-                        <Scrollable vertical trackVisibility="scrollable" className={styles.scrollArea}>
+                        <Scrollable vertical trackVisibility="always" key="settings-scroll" className={styles.scrollArea}>
                             <div className={styles.scrollInner}>
+                                <div className={styles.card}>
+                                    <div className={styles.cardTitle}>{t("Fleet.GroupTitle", "Tram Vehicle & Ticket Price")}</div>
+
+                                    <div className={styles.prefabSectionHeader}>
+                                        <div className={styles.settingTextCol}>
+                                            <div className={styles.rowStart} style={{ flexWrap: "wrap", gap: "6rem" }}>
+                                                <span className={styles.settingLabel}>{t("Fleet.TramType.Title", "Tram Vehicle Type")}</span>
+                                                <span className={styles.prefabCounterBadge}>{fleetSummaryLabel}</span>
+                                            </div>
+                                            <span className={styles.hint}>{t("Fleet.TramType.Desc", "Select tram models for new lines, or apply to existing lines.")}</span>
+                                        </div>
+                                        <div className={styles.prefabQuickActions}>
+                                            <button
+                                                type="button"
+                                                className={styles.prefabQuickBtn}
+                                                onClick={() => trigger("autoTramLines", "setSelectedTramVehicles", "Default")}
+                                                disabled={selectedVehicleNames.length === 0}
+                                            >
+                                                {t("Fleet.TramType.ResetAuto", "Auto")}
+                                            </button>
+                                        </div>
+                                    </div>
+                                    {renderTramVehicleGrid()}
+
+                                    <div className={styles.sliderRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <div className={styles.rowStart} style={{ flexWrap: "wrap", gap: "6rem" }}>
+                                                <span className={styles.settingLabel}>{t("Fleet.Price.Title", "Ticket Price")}</span>
+                                                <span className={styles.prefabCounterBadge}>{ticketPriceSummary}</span>
+                                            </div>
+                                            <span className={styles.hint}>{t("Fleet.Price.Desc", "Default fare for new lines, or apply to existing lines.")}</span>
+                                        </div>
+                                        <SliderInput
+                                            value={Math.max(0, ticketPrice)}
+                                            min={0}
+                                            max={Math.max(1, ticketPriceMax)}
+                                            step={1}
+                                            unit="$"
+                                            onChange={(val) => trigger("autoTramLines", "setTicketPrice", val)}
+                                        />
+                                        <div className={styles.presetGroup}>
+                                            {ticketPricePresets.map(price => (
+                                                <button
+                                                    key={price}
+                                                    type="button"
+                                                    className={`${styles.presetChipBtn} ${ticketPrice === price ? styles.presetChipActive : ""}`}
+                                                    onClick={() => trigger("autoTramLines", "setTicketPrice", price)}
+                                                >
+                                                    {price === 0 ? t("Fleet.Price.Free", "Free ($0)") : `$${price}`}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className={styles.fieldRow} style={{ marginTop: "4rem" }}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.fieldLabel}>{t("District.Label", "District Area Scope")}</span>
+                                            <span className={styles.hint}>{t("Fleet.DistrictHint", "Target district for bulk updates")}</span>
+                                        </div>
+                                        <DistrictDropdown
+                                            districts={districts}
+                                            selectedId={selectedDistrict}
+                                            onSelect={(id) => trigger("autoTramLines", "setSelectedDistrict", id)}
+                                            t={t}
+                                        />
+                                    </div>
+
+                                    <div className={styles.actionGrid}>
+                                        <div className={styles.actionCard}>
+                                            <div className={styles.actionCardLeft}>
+                                                <div className={`${styles.actionBadge} ${styles.actionBadgeScan}`}>
+                                                    <Icon src="Media/Game/Icons/Tram.svg" className={styles.actionBadgeIcon} />
+                                                </div>
+                                                <div className={styles.actionCardTexts}>
+                                                    <span className={styles.actionCardTitle}>{t("Fleet.ApplyTram.Title", "Apply Tram Type to Existing Lines")}</span>
+                                                    <span className={styles.actionCardDesc}>{t("Fleet.ApplyTram.Desc", "Update active tram lines in {0} to {1}.", selectedDistrictName, fleetSummaryLabel)}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.maintBtn} ${styles.scanBtn}`}
+                                                onClick={() => setConfirmModal({
+                                                    title: t("Fleet.ApplyTram.ConfirmTitle", "Apply Tram Type to Existing Lines"),
+                                                    msg: t("Fleet.ApplyTram.ConfirmMsg", "Switch active tram lines in \"{0}\" to \"{1}\"?", selectedDistrictName, fleetSummaryLabel),
+                                                    action: () => trigger("autoTramLines", "applyTramTypeToExisting")
+                                                })}
+                                            >
+                                                <Icon src="Media/Game/Icons/Tram.svg" className={styles.maintBtnIcon} />
+                                                <span>{t("Fleet.Apply.Button", "Apply")}</span>
+                                            </button>
+                                        </div>
+
+                                        <div className={styles.actionCard}>
+                                            <div className={styles.actionCardLeft}>
+                                                <div className={`${styles.actionBadge} ${styles.actionBadgeRepair}`}>
+                                                    <Icon src="Media/Glyphs/Checkmark.svg" className={styles.actionBadgeIcon} tinted={true} />
+                                                </div>
+                                                <div className={styles.actionCardTexts}>
+                                                    <span className={styles.actionCardTitle}>{t("Fleet.ApplyPrice.Title", "Apply Ticket Price to Existing Lines")}</span>
+                                                    <span className={styles.actionCardDesc}>{t("Fleet.ApplyPrice.Desc", "Set fare to {0} on active tram lines in {1}.", ticketPriceSummary, selectedDistrictName)}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.maintBtn} ${styles.repairBtn}`}
+                                                onClick={() => trigger("autoTramLines", "applyTicketPriceToExisting")}
+                                            >
+                                                <Icon src="Media/Glyphs/Checkmark.svg" className={styles.maintBtnIcon} tinted={true} />
+                                                <span>{t("Fleet.Apply.Button", "Apply")}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {customizationStatus && <div className={styles.successBanner}>{customizationStatus}</div>}
+                                </div>
+
                                 <div className={styles.card}>
                                     <div className={styles.cardTitle}>{t("Settings.Appearance", "Line Appearance & Color")}</div>
                                     <div className={styles.settingRow}>
@@ -906,149 +1447,203 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                                 </div>
 
                                 <div className={styles.card}>
-                                    <div className={styles.cardTitle}>{t("Fleet.GroupTitle", "Tram Vehicle & Ticket Price")}</div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Fleet.SummaryTitle", "Tram Vehicle & Ticket Price")}</span>
-                                            <span className={styles.hint}>
-                                                {t("Fleet.SummaryDesc", "Tram: {0} · Ticket: {1}", fleetSummaryLabel, ticketPrice === 0 ? t("Fleet.Price.Free", "Free ($0)") : `$${ticketPrice}`)}
-                                            </span>
-                                        </div>
-                                        <button type="button" className={styles.secondaryBtn} onClick={() => setShowFleetModal(true)}>
-                                            {t("Fleet.ConfigureBtn", "Configure")}
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div className={styles.card}>
-                                    <div className={styles.cardTitle}>{t("Prefab.Models", "Tram Stop Models")}</div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{stopModelSummary}</span>
-                                            <span className={styles.hint}>{t("Prefab.Desc", "Select which tram stop models to spawn. Multiple selections will be mixed along routes.")}</span>
-                                        </div>
-                                        <button type="button" className={styles.secondaryBtn} onClick={() => setShowStopModelModal(true)}>
-                                            {t("Fleet.ConfigureBtn", "Configure")}
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div className={styles.card}>
-                                    <div className={styles.cardTitle}>{t("Settings.TramBehavior", "Track & Platform Rules")}</div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.PreferMedian", "Prefer Median Platforms")}</span>
-                                            <span className={styles.hint}>{t("Settings.PreferMedian.Desc", "Prefer center median platforms on divided streets when wide enough; otherwise use outer sidewalks.")}</span>
-                                        </div>
-                                        <Checkbox isChecked={preferMedian} onValueToggle={(v) => trigger("autoTramLines", "setPreferMedianStops", v)} />
-                                    </div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.AllowTwoway", "Allow Single-Track Termini")}</span>
-                                            <span className={styles.hint}>{t("Settings.AllowTwoway.Desc", "Enable out-and-back pendulum shuttle lines that reverse at two-way single-track termini.")}</span>
-                                        </div>
-                                        <Checkbox isChecked={allowTwoway} onValueToggle={(v) => trigger("autoTramLines", "setAllowTwowayTermini", v)} />
-                                    </div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("DeadEnd.Title", "Trim & Skip Double-Track Dead Ends")}</span>
-                                            <span className={styles.hint}>{t("Settings.DeadEnd.Desc", "Trim unreachable double-track dead-end stubs that cannot reverse without a loop.")}</span>
-                                        </div>
-                                        <Checkbox isChecked={skipDeadEnds} onValueToggle={(v) => trigger("autoTramLines", "setSkipDeadEnds", v)} />
-                                    </div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.HighlightDiag", "Highlight Track Diagnostics in 3D")}</span>
-                                            <span className={styles.hint}>{t("Settings.HighlightDiag.Desc", "Draw warning rings on disconnected tram track islands and dead-end stubs without loops.")}</span>
-                                        </div>
-                                        <Checkbox isChecked={highlightDiag} onValueToggle={(v) => trigger("autoTramLines", "setHighlightDiagnostics", v)} />
-                                    </div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.ConnectHubs", "Connect Transit Hubs")}</span>
-                                            <span className={styles.hint}>{t("Settings.ConnectHubs.Desc", "Generate dedicated tram express lines linking major tram stations and intermodal hubs.")}</span>
-                                        </div>
-                                        <Checkbox isChecked={connectHubs} onValueToggle={(v) => trigger("autoTramLines", "setConnectTransitHubs", v)} />
-                                    </div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.AutoGenerate", "Auto-Generate on City Load")}</span>
-                                            <span className={styles.hint}>{t("Settings.AutoGenerate.Desc", "Automatically calculate a tram plan preview after loading a city.")}</span>
-                                        </div>
-                                        <Checkbox isChecked={autoGenLoad} onValueToggle={(v) => trigger("autoTramLines", "setAutoGenerateOnLoad", v)} />
-                                    </div>
-                                </div>
-
-                                <div className={styles.card}>
                                     <div className={styles.cardTitle}>{t("Settings.Sizing", "Route & Line Sizing")}</div>
-                                    <div className={styles.sliderRow}>
-                                        <div className={styles.rowBetween}>
-                                            <span className={styles.settingLabel}>{t("Settings.MinStops", "Minimum Stops Per Line")}</span>
-                                            <span className={styles.badge}>{minStops}</span>
+
+                                    <div className={styles.settingRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.labelStrong}>{t("Settings.ConnectHubs", "Connect Transit Hubs")}</span>
+                                            <span className={styles.labelHint}>{t("Settings.ConnectHubs.Desc", "Generate dedicated tram express lines linking major tram stations and intermodal hubs.")}</span>
                                         </div>
-                                        <input type="range" min={2} max={30} step={1} value={minStops} className={styles.sliderInput}
-                                            onChange={(e) => trigger("autoTramLines", "setMinStopsPerLine", Number(e.target.value))} />
-                                        <div className={styles.hint}>{t("Settings.MinStops.Desc", "Minimum stops required to form a valid tram route (2–30).")}</div>
+                                        <ToggleSwitch checked={connectHubs} onChange={(v) => trigger("autoTramLines", "setConnectTransitHubs", v)} />
+                                    </div>
+
+                                    <div className={styles.settingRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.labelStrong}>{t("Settings.AllowTwoway", "Allow Single-Track Termini")}</span>
+                                            <span className={styles.labelHint}>{t("Settings.AllowTwoway.Desc", "Enable out-and-back pendulum shuttle lines that reverse at two-way single-track termini.")}</span>
+                                        </div>
+                                        <ToggleSwitch checked={allowTwoway} onChange={(v) => trigger("autoTramLines", "setAllowTwowayTermini", v)} />
+                                    </div>
+
+                                    <div className={styles.settingRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.labelStrong}>{t("Settings.MinStops", "Minimum Stops Per Line")}</span>
+                                            <span className={styles.labelHint}>{t("Settings.MinStops.Desc", "Minimum stops required to form a valid tram route (2–30).")}</span>
+                                        </div>
+                                        <div className={styles.stepperControl}>
+                                            <button
+                                                type="button"
+                                                className={styles.stepBtn}
+                                                onClick={() => trigger("autoTramLines", "setMinStopsPerLine", Math.max(2, minStops - 1))}
+                                            >
+                                                -
+                                            </button>
+                                            <div className={styles.stepperValue}>{minStops}</div>
+                                            <button
+                                                type="button"
+                                                className={styles.stepBtn}
+                                                onClick={() => trigger("autoTramLines", "setMinStopsPerLine", Math.min(30, minStops + 1))}
+                                            >
+                                                +
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className={styles.settingRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.labelStrong}>{t("Settings.MaxStops", "Maximum Stops Per Line")}</span>
+                                            <span className={styles.labelHint}>{t("Settings.MaxStops.Desc", "Maximum stops on a single tram route before closing loop or returning (4–50).")}</span>
+                                        </div>
+                                        <div className={styles.stepperControl}>
+                                            <button
+                                                type="button"
+                                                className={styles.stepBtn}
+                                                onClick={() => trigger("autoTramLines", "setMaxStopsPerLine", Math.max(Math.max(4, minStops), maxStops - 1))}
+                                            >
+                                                -
+                                            </button>
+                                            <div className={styles.stepperValue}>{maxStops}</div>
+                                            <button
+                                                type="button"
+                                                className={styles.stepBtn}
+                                                onClick={() => trigger("autoTramLines", "setMaxStopsPerLine", Math.min(50, maxStops + 1))}
+                                            >
+                                                +
+                                            </button>
+                                        </div>
                                     </div>
 
                                     <div className={styles.sliderRow}>
-                                        <div className={styles.rowBetween}>
-                                            <span className={styles.settingLabel}>{t("Settings.MaxStops", "Maximum Stops Per Line")}</span>
-                                            <span className={styles.badge}>{maxStops}</span>
+                                        <div className={styles.settingTextCol}>
+                                            <div className={styles.rowStart} style={{ flexWrap: "wrap", gap: "6rem" }}>
+                                                <span className={styles.settingLabel}>{t("Settings.MaxLength", "Maximum Route Length")}</span>
+                                                <span className={styles.prefabCounterBadge}>{(maxLength / 1000).toFixed(1)} km</span>
+                                            </div>
+                                            <span className={styles.hint}>{t("Settings.MaxLength.Desc", "Maximum total route length. Loops exceeding this length are split into smaller routes.")}</span>
                                         </div>
-                                        <input type="range" min={4} max={50} step={1} value={maxStops} className={styles.sliderInput}
-                                            onChange={(e) => trigger("autoTramLines", "setMaxStopsPerLine", Number(e.target.value))} />
-                                        <div className={styles.hint}>{t("Settings.MaxStops.Desc", "Maximum stops on a single tram route before closing loop or returning (4–50).")}</div>
+                                        <SliderInput
+                                            value={maxLength || 15000}
+                                            min={1000}
+                                            max={50000}
+                                            step={500}
+                                            unit="km"
+                                            multiplier={0.001}
+                                            onChange={(val) => trigger("autoTramLines", "setMaxRouteLength", val)}
+                                        />
+                                        <div className={styles.presetGroup}>
+                                            {routeLengthPresets.map(dist => (
+                                                <button
+                                                    key={dist}
+                                                    type="button"
+                                                    className={`${styles.presetChipBtn} ${maxLength === dist ? styles.presetChipActive : ""}`}
+                                                    onClick={() => trigger("autoTramLines", "setMaxRouteLength", dist)}
+                                                >
+                                                    {dist / 1000} km
+                                                </button>
+                                            ))}
+                                        </div>
                                     </div>
+                                </div>
 
-                                    <div className={styles.sliderRow}>
-                                        <div className={styles.rowBetween}>
-                                            <span className={styles.settingLabel}>{t("Settings.MaxLength", "Maximum Route Length")}</span>
-                                            <span className={styles.badge}>{(maxLength / 1000).toFixed(1)} km</span>
+                                {renderStopDensityAndRulesCard(false)}
+
+                                {renderStopModelsCard()}
+
+                                <div className={styles.card}>
+                                    <div className={styles.cardTitle}>{t("Settings.Automation", "Diagnostics & Automation")}</div>
+                                    <div className={styles.settingRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.labelStrong}>{t("Settings.HighlightDiag", "Highlight Track Diagnostics in 3D")}</span>
+                                            <span className={styles.labelHint}>{t("Settings.HighlightDiag.Desc", "Draw warning rings on disconnected track areas and dead-end stubs without loops.")}</span>
                                         </div>
-                                        <input type="range" min={1000} max={40000} step={500} value={maxLength} className={styles.sliderInput}
-                                            onChange={(e) => trigger("autoTramLines", "setMaxRouteLength", Number(e.target.value))} />
-                                        <div className={styles.hint}>{t("Settings.MaxLength.Desc", "Maximum total route length. Longer corridors are split into multiple lines.")}</div>
+                                        <ToggleSwitch checked={highlightDiag} onChange={(v) => trigger("autoTramLines", "setHighlightDiagnostics", v)} />
+                                    </div>
+                                    <div className={styles.settingRow}>
+                                        <div className={styles.settingTextCol}>
+                                            <span className={styles.labelStrong}>{t("Settings.AutoGenerate", "Auto-Generate on City Load")}</span>
+                                            <span className={styles.labelHint}>{t("Settings.AutoGenerate.Desc", "Automatically calculate a tram plan preview after loading a city.")}</span>
+                                        </div>
+                                        <ToggleSwitch checked={autoGenLoad} onChange={(v) => trigger("autoTramLines", "setAutoGenerateOnLoad", v)} />
                                     </div>
                                 </div>
 
                                 <div className={styles.card}>
                                     <div className={styles.cardTitle}>{t("Settings.Maintenance", "Network Maintenance & Tools")}</div>
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.Repair.Title", "Repair Broken Tram Lines")}</span>
-                                            <span className={styles.hint}>{t("Settings.Repair.Desc", "Re-evaluate pathfinding failures and nudge conflicted trackside stops.")}</span>
+                                    <div className={styles.actionGrid}>
+                                        <div className={styles.actionCard}>
+                                            <div className={styles.actionCardLeft}>
+                                                <div className={`${styles.actionBadge} ${styles.actionBadgeRepair}`}>
+                                                    <Icon src="Media/Glyphs/Gear.svg" className={styles.actionBadgeIcon} tinted={true} />
+                                                </div>
+                                                <div className={styles.actionCardTexts}>
+                                                    <span className={styles.actionCardTitle}>{t("Settings.Repair.Title", "Repair Broken Tram Lines")}</span>
+                                                    <span className={styles.actionCardDesc}>{t("Settings.Repair.Desc", "Re-evaluate pathfinding failures and nudge conflicted trackside stops.")}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.maintBtn} ${styles.repairBtn}`}
+                                                onClick={() => setConfirmModal({
+                                                    title: t("Settings.Repair.Title", "Repair Broken Tram Lines"),
+                                                    msg: t("Settings.Repair.ConfirmMsg", "This will scan all tram lines, adjust problematic stop positions that failed pathfinding, and re-calculate route paths. Continue?"),
+                                                    action: () => trigger("autoTramLines", "repairBrokenLines")
+                                                })}
+                                            >
+                                                <Icon src="Media/Glyphs/Gear.svg" className={styles.maintBtnIcon} tinted={true} />
+                                                <span>{t("Settings.Repair.Button", "Repair")}</span>
+                                            </button>
                                         </div>
-                                        <button
-                                            type="button"
-                                            className={styles.secondaryBtn}
-                                            onClick={() => setConfirmModal({
-                                                title: t("Settings.Repair.Title", "Repair Broken Tram Lines"),
-                                                msg: t("Settings.Repair.ConfirmMsg", "This will scan all tram lines, adjust problematic stop positions that failed pathfinding, and re-calculate route paths. Continue?"),
-                                                action: () => trigger("autoTramLines", "repairBrokenLines")
-                                            })}
-                                        >
-                                            {t("Settings.Repair.Button", "Repair")}
-                                        </button>
+
+                                        <div className={styles.actionCard}>
+                                            <div className={styles.actionCardLeft}>
+                                                <div className={`${styles.actionBadge} ${styles.actionBadgeNeutral}`}>
+                                                    <Icon src="Media/Glyphs/Gear.svg" className={styles.actionBadgeIcon} tinted={true} />
+                                                </div>
+                                                <div className={styles.actionCardTexts}>
+                                                    <span className={styles.actionCardTitle}>{t("Settings.ResetBtn", "Restore Defaults")}</span>
+                                                    <span className={styles.actionCardDesc}>{t("Settings.ResetConfirmMsg", "Reset all Auto Tram Lines spacing, sizing, vehicle, and platform preferences back to default values?")}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.maintBtn} ${styles.secondaryMaintBtn}`}
+                                                onClick={() => setConfirmModal({
+                                                    title: t("Settings.ResetConfirmTitle", "Restore Default Settings"),
+                                                    msg: t("Settings.ResetConfirmMsg", "Reset all Auto Tram Lines spacing, sizing, vehicle, and platform preferences back to default values?"),
+                                                    action: () => trigger("autoTramLines", "resetSettings")
+                                                })}
+                                            >
+                                                <Icon src="Media/Glyphs/Gear.svg" className={styles.maintBtnIcon} tinted={true} />
+                                                <span>{t("Settings.ResetBtn", "Restore Defaults")}</span>
+                                            </button>
+                                        </div>
+
+                                        <div className={styles.actionCard}>
+                                            <div className={styles.actionCardLeft}>
+                                                <div className={`${styles.actionBadge} ${styles.actionBadgeDelete}`}>
+                                                    <Icon src="Media/Glyphs/Trash.svg" className={styles.actionBadgeIcon} tinted={true} />
+                                                </div>
+                                                <div className={styles.actionCardTexts}>
+                                                    <span className={styles.actionCardTitle}>{t("Settings.DeleteAll.Title", "Delete All Tram Lines & Stops")}</span>
+                                                    <span className={styles.actionCardDesc}>{t("Settings.DeleteAll.Desc", "Wipe all tram lines and trackside stops citywide, including manual lines. (Stations & depots preserved).")}</span>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.maintBtn} ${styles.deleteBtn}`}
+                                                onClick={() => setConfirmModal({
+                                                    title: t("Settings.DeleteAll.Title", "Delete All Tram Lines & Stops"),
+                                                    msg: t("Settings.DeleteAll.ConfirmMsg", "Warning: This action deletes ALL tram lines and trackside/curbside tram stops in your city, including manually created lines and stops. Stations and depots will be preserved. This action cannot be undone."),
+                                                    action: () => trigger("autoTramLines", "deleteAllLinesAndStops")
+                                                })}
+                                            >
+                                                <Icon src="Media/Glyphs/Trash.svg" className={styles.maintBtnIcon} tinted={true} />
+                                                <span>{t("Settings.DeleteAll.Button", "Delete All")}</span>
+                                            </button>
+                                        </div>
                                     </div>
 
-                                    <div className={styles.settingRow}>
-                                        <div className={styles.settingTextCol}>
-                                            <span className={styles.settingLabel}>{t("Settings.DeleteAll.Title", "Delete All Tram Lines & Stops")}</span>
-                                            <span className={styles.hint}>{t("Settings.DeleteAll.Desc", "Wipe all tram lines and trackside stops citywide, including manual lines. (Stations & depots preserved).")}</span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            className={styles.dangerBtn}
-                                            onClick={() => setConfirmModal({
-                                                title: t("Settings.DeleteAll.Title", "Delete All Tram Lines & Stops"),
-                                                msg: t("Settings.DeleteAll.ConfirmMsg", "Warning: This action deletes ALL tram lines and trackside/curbside tram stops in your city, including manually created lines and stops. Stations and depots will be preserved. This action cannot be undone."),
-                                                action: () => trigger("autoTramLines", "deleteAllLinesAndStops")
-                                            })}
-                                        >
-                                            {t("Settings.DeleteAll.Button", "Delete All")}
-                                        </button>
-                                    </div>
+                                    {customizationStatus && <div className={styles.successBanner}>{customizationStatus}</div>}
                                 </div>
 
                                 <div className={styles.footerText}>
@@ -1059,152 +1654,32 @@ export const PlanPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     )}
                 </div>
 
-                {showStopModelModal && (
-                    <Portal>
-                        <div className={styles.modalBackdrop} onClick={() => setShowStopModelModal(false)}>
-                            <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
-                                <div className={styles.rowBetween}>
-                                    <span className={styles.modalTitle}>{t("Prefab.Models", "Tram Stop Models")}</span>
-                                    <button type="button" className={styles.secondaryBtn} onClick={() => trigger("autoTramLines", "setSelectedStopPrefab", "All")}>
-                                        {t("Prefab.SelectAll", "Select All")}
-                                    </button>
-                                </div>
-                                <Scrollable vertical trackVisibility="scrollable" className={styles.modalScroll}>
-                                    <div className={styles.modelGrid}>
-                                        {stopModels.map(m => {
-                                            const active = selectedStopSet.has(m.PrefabName);
-                                            return (
-                                                <div
-                                                    key={m.PrefabName}
-                                                    className={`${styles.modelCard} ${active ? styles.modelCardActive : ""}`}
-                                                    onClick={() => toggleStopModelOption(m.PrefabName)}
-                                                >
-                                                    <Checkbox isChecked={active} onValueToggle={() => toggleStopModelOption(m.PrefabName)} />
-                                                    <img src={m.Thumbnail} className={styles.modelThumb} alt="" />
-                                                    <div style={{ flex: 1 }}>
-                                                        <div className={styles.settingLabel}>{m.Title}</div>
-                                                        <div className={styles.hint}>{m.Subtitle}</div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                </Scrollable>
-                                <div className={styles.rowBetween}>
-                                    <span />
-                                    <button type="button" className={styles.primaryBtn} onClick={() => setShowStopModelModal(false)}>
-                                        {t("Dialog.Confirm", "Confirm")}
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </Portal>
-                )}
-
-                {showFleetModal && (
-                    <Portal>
-                        <div className={styles.modalBackdrop} onClick={() => setShowFleetModal(false)}>
-                            <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
-                                <div className={styles.rowBetween}>
-                                    <span className={styles.modalTitle}>{t("Fleet.GroupTitle", "Tram Vehicle & Ticket Price")}</span>
-                                    <button type="button" className={styles.secondaryBtn} onClick={() => trigger("autoTramLines", "setSelectedTramVehicles", "Default")}>
-                                        {t("Fleet.TramType.ResetAuto", "Auto")}
-                                    </button>
-                                </div>
-
-                                <div className={styles.sliderRow}>
-                                    <div className={styles.rowBetween}>
-                                        <span className={styles.settingLabel}>{t("Fleet.Price.Title", "Ticket Price")}</span>
-                                        <span className={styles.badge}>{ticketPrice === 0 ? t("Fleet.Price.Free", "Free ($0)") : `$${ticketPrice}`}</span>
-                                    </div>
-                                    <input
-                                        type="range"
-                                        min={ticketPriceMin}
-                                        max={ticketPriceMax}
-                                        step={1}
-                                        value={ticketPrice}
-                                        className={styles.sliderInput}
-                                        onChange={(e) => trigger("autoTramLines", "setTicketPrice", Number(e.target.value))}
-                                    />
-                                </div>
-
-                                <Scrollable vertical trackVisibility="scrollable" className={styles.modalScroll}>
-                                    <div className={styles.modelGrid}>
-                                        {tramVehicles.map(v => {
-                                            const active = selectedVehicleNames.includes(v.PrefabName);
-                                            const energyText = v.EnergyType === "Fuel"
-                                                ? t("Fleet.TramType.Fuel", "Fuel")
-                                                : t("Fleet.TramType.Electric", "Electric");
-                                            return (
-                                                <div
-                                                    key={v.PrefabName}
-                                                    className={`${styles.modelCard} ${active ? styles.modelCardActive : ""}`}
-                                                    onClick={() => toggleTramVehicleOption(v.PrefabName)}
-                                                >
-                                                    <Checkbox isChecked={active} onValueToggle={() => toggleTramVehicleOption(v.PrefabName)} />
-                                                    <img src={v.Thumbnail} className={styles.modelThumb} alt="" />
-                                                    <div style={{ flex: 1 }}>
-                                                        <div className={styles.settingLabel}>{v.Title}</div>
-                                                        <div className={styles.hint}>{t("Fleet.TramType.CapacityEnergy", "{0} pax · {1}", v.Capacity, energyText)}</div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                </Scrollable>
-
-                                <div className={styles.card}>
-                                    <div className={styles.settingRow}>
-                                        <span className={styles.hint}>{t("Fleet.ApplyTram.Desc", "Update active tram lines in {0} to {1}.", selectedDistrictName, fleetSummaryLabel)}</span>
-                                        <button type="button" className={styles.secondaryBtn} onClick={() => trigger("autoTramLines", "applyTramTypeToExisting")}>
-                                            {t("Fleet.Apply.Button", "Apply")}
-                                        </button>
-                                    </div>
-                                    <div className={styles.settingRow}>
-                                        <span className={styles.hint}>{t("Fleet.ApplyPrice.Desc", "Set fare to {0} on active tram lines in {1}.", `$${ticketPrice}`, selectedDistrictName)}</span>
-                                        <button type="button" className={styles.secondaryBtn} onClick={() => trigger("autoTramLines", "applyTicketPriceToExisting")}>
-                                            {t("Fleet.Apply.Button", "Apply")}
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div className={styles.rowBetween}>
-                                    <span />
-                                    <button type="button" className={styles.primaryBtn} onClick={() => setShowFleetModal(false)}>
-                                        {t("Dialog.Confirm", "Confirm")}
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </Portal>
-                )}
-
-                {confirmModal && (
-                    <Portal>
-                        <div className={styles.modalBackdrop} onClick={() => setConfirmModal(null)}>
-                            <div className={styles.modalBox} onClick={(e) => e.stopPropagation()}>
-                                <div className={styles.modalTitle}>{confirmModal.title}</div>
-                                <div className={styles.hint}>{confirmModal.msg}</div>
-                                <div className={styles.rowBetween}>
-                                    <button type="button" className={styles.secondaryBtn} onClick={() => setConfirmModal(null)}>
-                                        {t("Dialog.Cancel", "Cancel")}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        className={styles.dangerBtn}
-                                        onClick={() => {
-                                            confirmModal.action();
-                                            setConfirmModal(null);
-                                        }}
-                                    >
-                                        {t("Dialog.Confirm", "Confirm")}
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </Portal>
-                )}
             </ErrorBoundary>
-        </Panel>
+        </div>
+
+        {confirmModal && (
+            <Portal>
+                <div style={{ position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh", zIndex: 100000, pointerEvents: "auto" }}>
+                    <ConfirmationDialog
+                        title={confirmModal.title}
+                        message={confirmModal.msg}
+                        confirm={t("Dialog.Confirm", "Confirm")}
+                        cancel={t("Dialog.Cancel", "Cancel")}
+                        cancellable={true}
+                        dismissible={true}
+                        zIndex={100000}
+                        onConfirm={() => {
+                            const act = confirmModal.action;
+                            setConfirmModal(null);
+                            act();
+                        }}
+                        onCancel={() => {
+                            setConfirmModal(null);
+                        }}
+                    />
+                </div>
+            </Portal>
+        )}
+        </>
     );
 };

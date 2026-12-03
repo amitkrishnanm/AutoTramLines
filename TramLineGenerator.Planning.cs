@@ -150,7 +150,7 @@ namespace AutoTramLines
             if (health.DisconnectedIslandCount > 0 || health.DeadEndStubCount > 0)
             {
                 ProgressText = ModLocalization.Format("AutoTramLines.Status.PreviewReadyWarn",
-                    "Preview Ready: {0} tram lines ({1} stops) · {2} island(s) without depot, {3} dead-end stub(s).",
+                    "Preview Ready: {0} tram lines ({1} stops) · {2} disconnected area(s), {3} dead-end stub(s).",
                     PlannedRoutes.Count, totalStopsPlanned, health.DisconnectedIslandCount, health.DeadEndStubCount);
             }
             else
@@ -670,6 +670,19 @@ namespace AutoTramLines
         {
             if (!ComputeStopPoseOnEdge(rec, goFwd, edgeT, out float3 stopPos, out float3 stopFwd, out string placementKind, out _))
                 return;
+
+            if (HasConflictingNonTramStopNearPosition(rec.EdgeEntity, stopPos, placementKind == "Median"))
+            {
+                float minT = math.min(0.45f, 12f / math.max(24f, rec.Length));
+                float maxT = 1f - minT;
+                if (!TryFindNonConflictingShiftedStopMetrics(rec, goFwd, edgeT, minT, maxT, out float shiftedT, out var altPlacement))
+                    return;
+
+                edgeT = shiftedT;
+                stopPos = altPlacement.Position;
+                stopFwd = altPlacement.StopForward;
+                placementKind = altPlacement.PlacementKind;
+            }
 
             float reqSameDir = isTerm ? math.min(50f, minSameDirGraphDist * 0.6f) : minSameDirGraphDist;
             float2 cFwdXZ = math.normalizesafe(stopFwd.xz, new float2(0f, 1f));

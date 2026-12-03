@@ -39,6 +39,8 @@ namespace AutoTramLines
         public int PlanVariantCounter { get; private set; }
         public string PlanStatus { get; private set; } = "idle"; // idle, planning, ready, building, done
         public string ProgressText { get; private set; } = "";
+        public string StopsOnlyStatus { get; private set; } = "";
+        public string CustomizationStatus { get; private set; } = "";
         public float ProgressPercent { get; private set; }
         public bool HasPlan => PlannedRoutes.Count > 0;
         public Entity ScopedDistrictEntity { get; private set; } = Entity.Null;
@@ -218,6 +220,9 @@ namespace AutoTramLines
         {
             base.OnGamePreload(purpose, mode);
             ClearDeferredEndFrameActions();
+            StopsOnlyStatus = "";
+            CustomizationStatus = "";
+            _autoPlanTriggeredOnLoad = false;
         }
 
         protected override void OnDestroy()

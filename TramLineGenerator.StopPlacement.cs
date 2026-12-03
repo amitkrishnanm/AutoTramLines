@@ -465,6 +465,146 @@ namespace AutoTramLines
             return true;
         }
 
+        private static readonly float[] TramCurbShiftMeters = { 16f, -16f, 24f, -24f, 36f, -36f };
+
+        private bool HasConflictingNonTramStopNearPosition(Entity edgeEntity, float3 candidatePos, bool candidateIsMedian, float minClearance = 14f)
+        {
+            if (edgeEntity == Entity.Null || !EntityManager.Exists(edgeEntity))
+                return false;
+
+            float2 candOutwardXZ = default;
+            if (EntityManager.HasComponent<Curve>(edgeEntity))
+            {
+                var curve = EntityManager.GetComponentData<Curve>(edgeEntity);
+                MathUtils.Distance(curve.m_Bezier.xz, candidatePos.xz, out float candT);
+                float3 candCenter = MathUtils.Position(curve.m_Bezier, candT);
+                candOutwardXZ = candidatePos.xz - candCenter.xz;
+            }
+
+            if (HasConflictingNonTramStopOnEdge(edgeEntity, candidatePos, candOutwardXZ, candidateIsMedian, minClearance))
+                return true;
+
+            if (!EntityManager.HasComponent<Edge>(edgeEntity))
+                return false;
+
+            var edge = EntityManager.GetComponentData<Edge>(edgeEntity);
+            Entity[] nodes = { edge.m_Start, edge.m_End };
+            for (int n = 0; n < nodes.Length; n++)
+            {
+                Entity node = nodes[n];
+                if (node == Entity.Null || !EntityManager.Exists(node) || !EntityManager.HasBuffer<ConnectedEdge>(node))
+                    continue;
+
+                var connected = EntityManager.GetBuffer<ConnectedEdge>(node);
+                for (int c = 0; c < connected.Length; c++)
+                {
+                    Entity adjEdge = connected[c].m_Edge;
+                    if (adjEdge == Entity.Null || adjEdge == edgeEntity || !EntityManager.Exists(adjEdge))
+                        continue;
+
+                    if (HasConflictingNonTramStopOnEdge(adjEdge, candidatePos, candOutwardXZ, candidateIsMedian, minClearance))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool HasConflictingNonTramStopOnEdge(Entity edgeEntity, float3 candidatePos, float2 candOutwardXZ, bool candidateIsMedian, float minClearance)
+        {
+            if (edgeEntity == Entity.Null || !EntityManager.Exists(edgeEntity) || !EntityManager.HasBuffer<Game.Objects.SubObject>(edgeEntity))
+                return false;
+
+            var subObjects = EntityManager.GetBuffer<Game.Objects.SubObject>(edgeEntity);
+            if (subObjects.Length == 0)
+                return false;
+
+            bool hasCurve = EntityManager.HasComponent<Curve>(edgeEntity);
+            Curve roadCurve = hasCurve ? EntityManager.GetComponentData<Curve>(edgeEntity) : default;
+            bool hasOutward = math.lengthsq(candOutwardXZ) > 0.001f;
+
+            for (int i = 0; i < subObjects.Length; i++)
+            {
+                Entity subEnt = subObjects[i].m_SubObject;
+                if (subEnt == Entity.Null || !EntityManager.Exists(subEnt) || EntityManager.HasComponent<Deleted>(subEnt))
+                    continue;
+
+                if (!EntityManager.HasComponent<Game.Routes.TransportStop>(subEnt) || !EntityManager.HasComponent<PrefabRef>(subEnt))
+                    continue;
+
+                Entity prefab = EntityManager.GetComponentData<PrefabRef>(subEnt).m_Prefab;
+                if (prefab == Entity.Null || !EntityManager.HasComponent<TransportStopData>(prefab))
+                    continue;
+
+                var td = EntityManager.GetComponentData<TransportStopData>(prefab);
+                if (td.m_TransportType == TransportType.Tram)
+                    continue;
+
+                if (!EntityManager.HasComponent<Game.Objects.Transform>(subEnt))
+                    continue;
+
+                float3 subPos = EntityManager.GetComponentData<Game.Objects.Transform>(subEnt).m_Position;
+                float dist = math.distance(subPos.xz, candidatePos.xz);
+                if (dist < 6f)
+                    return true;
+
+                if (dist >= minClearance)
+                    continue;
+
+                if (candidateIsMedian)
+                    continue;
+
+                if (!hasOutward || !hasCurve)
+                    return true;
+
+                MathUtils.Distance(roadCurve.m_Bezier.xz, subPos.xz, out float subT);
+                float3 subCenter = MathUtils.Position(roadCurve.m_Bezier, subT);
+                float2 subOffsetXZ = subPos.xz - subCenter.xz;
+                if (math.lengthsq(subOffsetXZ) < 1.8f * 1.8f)
+                    continue;
+
+                if (math.dot(subOffsetXZ, candOutwardXZ) >= 0f)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private bool TryFindNonConflictingShiftedStopMetrics(
+            TramEdgeRecord edgeRec,
+            bool edgeForwardTravel,
+            float initialEdgeT,
+            float minT,
+            float maxT,
+            out float shiftedEdgeT,
+            out StopAreaPlacement placement)
+        {
+            shiftedEdgeT = initialEdgeT;
+            placement = default;
+
+            if (edgeRec == null || edgeRec.Length <= 20f)
+                return false;
+
+            for (int i = 0; i < TramCurbShiftMeters.Length; i++)
+            {
+                float candT = math.clamp(initialEdgeT + TramCurbShiftMeters[i] / edgeRec.Length, minT, maxT);
+                if (math.abs(candT - initialEdgeT) * edgeRec.Length < 8f)
+                    continue;
+
+                if (!TryResolveStopAreaAndTrackMetrics(edgeRec, edgeForwardTravel, candT, out var candPlacement))
+                    continue;
+
+                if (!HasConflictingNonTramStopNearPosition(edgeRec.EdgeEntity, candPlacement.Position, candPlacement.PlacementKind == "Median"))
+                {
+                    shiftedEdgeT = candT;
+                    placement = candPlacement;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private bool ComputeStopPoseOnEdge(
             TramEdgeRecord edgeRec,
             bool edgeForwardTravel,
@@ -537,6 +677,13 @@ namespace AutoTramLines
 
             if (TryResolveStopAreaAndTrackMetrics(edgeRec, edgeForwardTravel, edgeT, out var resolved))
             {
+                if (HasConflictingNonTramStopNearPosition(edgeEnt, resolved.Position, resolved.PlacementKind == "Median"))
+                {
+                    if (!TryFindNonConflictingShiftedStopMetrics(edgeRec, edgeForwardTravel, edgeT, 0.1f, 0.9f, out float shiftedT, out var altResolved))
+                        return false;
+                    edgeT = shiftedT;
+                    resolved = altResolved;
+                }
                 areaWidth = math.max(1.15f, resolved.AreaWidth);
                 areaSnapWidth = math.max(1.15f, resolved.AreaSnapWidth);
                 netHeightMax = resolved.NetHeightMax;
@@ -546,6 +693,8 @@ namespace AutoTramLines
             }
             else
             {
+                if (HasConflictingNonTramStopNearPosition(edgeEnt, placePos, plannedStop.PlacementKind == "Median"))
+                    return false;
                 float2 tanXZ = math.normalizesafe(edgeTangent.xz, new float2(0f, 1f));
                 float2 rightXZ = new float2(tanXZ.y, -tanXZ.x);
                 toTrack = math.normalizesafe(new float3(rightXZ.x, 0f, rightXZ.y), new float3(0f, 0f, 1f));
@@ -696,67 +845,130 @@ namespace AutoTramLines
                 EntityManager.AddComponentData(lanesToUpdate[i], default(Updated));
         }
 
-        private void MarkSingleEdgeUpdated(Entity edgeEntity)
-        {
-            if (edgeEntity == Entity.Null || !EntityManager.Exists(edgeEntity))
-                return;
-            if (EntityManager.HasComponent<Deleted>(edgeEntity) || EntityManager.HasComponent<Temp>(edgeEntity))
-                return;
-
-            if (!EntityManager.HasComponent<Created>(edgeEntity) && !EntityManager.HasComponent<Updated>(edgeEntity))
-                EntityManager.AddComponentData(edgeEntity, default(Updated));
-            if (!EntityManager.HasComponent<BatchesUpdated>(edgeEntity))
-                EntityManager.AddComponentData(edgeEntity, default(BatchesUpdated));
-
-            // Explicitly mark track/connection sublanes Updated so LanesModifiedSystem syncs all PathNodes (including SlaveLanes)
-            MarkTrackAndConnectionSubLanesUpdated(edgeEntity);
-        }
-
         private void MarkEdgeAndNodesUpdated(Entity edgeEntity)
         {
-            if (edgeEntity == Entity.Null || !EntityManager.Exists(edgeEntity))
+            if (edgeEntity == Entity.Null || !EntityManager.Exists(edgeEntity) || EntityManager.HasComponent<Deleted>(edgeEntity))
                 return;
 
-            MarkSingleEdgeUpdated(edgeEntity);
+            MarkEdgesUpdatedWithNodes(new[] { edgeEntity });
+        }
 
-            if (!EntityManager.HasComponent<Edge>(edgeEntity))
+        private void MarkEdgesUpdatedWithNodes(IEnumerable<Entity> edgeEntities)
+        {
+            if (edgeEntities == null)
                 return;
 
-            var edge = EntityManager.GetComponentData<Edge>(edgeEntity);
-            var endpointNodes = new[] { edge.m_Start, edge.m_End };
-            for (int n = 0; n < endpointNodes.Length; n++)
+            var primaryEdges = new HashSet<Entity>();
+            foreach (var edge in edgeEntities)
+                CollectValidNetEntity(edge, primaryEdges);
+
+            if (primaryEdges.Count == 0)
+                return;
+
+            var directNodes = new HashSet<Entity>();
+            var neighborEdges = new HashSet<Entity>();
+            var farNodes = new HashSet<Entity>();
+
+            foreach (var edgeEntity in primaryEdges)
+                CollectEdgeEndpointsAndMidNodes(edgeEntity, directNodes);
+
+            foreach (var nodeEntity in directNodes)
             {
-                Entity nodeEntity = endpointNodes[n];
-                if (nodeEntity == Entity.Null || !EntityManager.Exists(nodeEntity))
-                    continue;
-
-                if (!EntityManager.HasComponent<Created>(nodeEntity)
-                    && !EntityManager.HasComponent<Deleted>(nodeEntity)
-                    && !EntityManager.HasComponent<Temp>(nodeEntity)
-                    && !EntityManager.HasComponent<Updated>(nodeEntity))
-                {
-                    EntityManager.AddComponentData(nodeEntity, default(Updated));
-                }
-
-                MarkTrackAndConnectionSubLanesUpdated(nodeEntity);
-
                 if (!EntityManager.HasBuffer<ConnectedEdge>(nodeEntity))
                     continue;
 
-                var incidentEdges = new List<Entity>();
                 var connectedEdges = EntityManager.GetBuffer<ConnectedEdge>(nodeEntity);
-                for (int e = 0; e < connectedEdges.Length; e++)
+                for (int i = 0; i < connectedEdges.Length; i++)
                 {
-                    Entity incident = connectedEdges[e].m_Edge;
-                    if (incident != Entity.Null && incident != edgeEntity)
-                        incidentEdges.Add(incident);
+                    Entity adjEdge = connectedEdges[i].m_Edge;
+                    if (!primaryEdges.Contains(adjEdge))
+                        CollectValidNetEntity(adjEdge, neighborEdges);
                 }
-
-                // Do NOT mark incident neighbor edges themselves Updated (doing so resets their far-end skipped/anchored PathNodes);
-                // mark only their track/connection sublanes Updated so LanesModifiedSystem syncs near-end PathNode changes from FixSkippedLanesJob.
-                for (int e = 0; e < incidentEdges.Count; e++)
-                    MarkTrackAndConnectionSubLanesUpdated(incidentEdges[e]);
             }
+
+            foreach (var adjEdge in neighborEdges)
+                CollectEdgeEndpointsAndMidNodes(adjEdge, farNodes, excludeNodes: directNodes);
+
+            // Apply structural ECS tag changes only after all DynamicBuffer reads finish.
+            // Updating primaryEdges + directNodes + neighborEdges + farNodes prevents
+            // GeometrySystem.InitializeNodeGeometryJob partial clamping (seam cuts at shared nodes)
+            // while keeping far-end PathNodes consistent in LanesModifiedSystem.
+            foreach (var edgeEntity in primaryEdges)
+            {
+                if (EntityManager.HasComponent<Game.Objects.SubObjectsUpdated>(edgeEntity))
+                    EntityManager.RemoveComponent<Game.Objects.SubObjectsUpdated>(edgeEntity);
+
+                MarkNetEntityUpdatedIfValid(edgeEntity, includeBatches: true);
+                MarkTrackAndConnectionSubLanesUpdated(edgeEntity);
+            }
+
+            foreach (var nodeEntity in directNodes)
+            {
+                MarkNetEntityUpdatedIfValid(nodeEntity, includeBatches: true);
+                MarkTrackAndConnectionSubLanesUpdated(nodeEntity);
+            }
+
+            foreach (var adjEdge in neighborEdges)
+            {
+                MarkNetEntityUpdatedIfValid(adjEdge, includeBatches: true);
+                MarkTrackAndConnectionSubLanesUpdated(adjEdge);
+            }
+
+            foreach (var farNode in farNodes)
+            {
+                MarkNetEntityUpdatedIfValid(farNode, includeBatches: false);
+                MarkTrackAndConnectionSubLanesUpdated(farNode);
+            }
+        }
+
+        private void CollectEdgeEndpointsAndMidNodes(Entity edgeEntity, HashSet<Entity> targetNodes, HashSet<Entity> excludeNodes = null)
+        {
+            if (EntityManager.HasComponent<Edge>(edgeEntity))
+            {
+                var edge = EntityManager.GetComponentData<Edge>(edgeEntity);
+                if (excludeNodes == null || !excludeNodes.Contains(edge.m_Start))
+                    CollectValidNetEntity(edge.m_Start, targetNodes);
+                if (excludeNodes == null || !excludeNodes.Contains(edge.m_End))
+                    CollectValidNetEntity(edge.m_End, targetNodes);
+            }
+
+            if (EntityManager.HasBuffer<ConnectedNode>(edgeEntity))
+            {
+                var connectedNodes = EntityManager.GetBuffer<ConnectedNode>(edgeEntity);
+                for (int i = 0; i < connectedNodes.Length; i++)
+                {
+                    Entity midNode = connectedNodes[i].m_Node;
+                    if (excludeNodes == null || !excludeNodes.Contains(midNode))
+                        CollectValidNetEntity(midNode, targetNodes);
+                }
+            }
+        }
+
+        private bool CollectValidNetEntity(Entity entity, HashSet<Entity> target)
+        {
+            if (entity == Entity.Null || !EntityManager.Exists(entity) ||
+                EntityManager.HasComponent<Deleted>(entity) || EntityManager.HasComponent<Temp>(entity))
+            {
+                return false;
+            }
+
+            target.Add(entity);
+            return true;
+        }
+
+        private void MarkNetEntityUpdatedIfValid(Entity entity, bool includeBatches)
+        {
+            if (entity == Entity.Null || !EntityManager.Exists(entity) ||
+                EntityManager.HasComponent<Deleted>(entity) || EntityManager.HasComponent<Temp>(entity))
+            {
+                return;
+            }
+
+            if (!EntityManager.HasComponent<Created>(entity) && !EntityManager.HasComponent<Updated>(entity))
+                EntityManager.AddComponentData(entity, default(Updated));
+
+            if (includeBatches && !EntityManager.HasComponent<BatchesUpdated>(entity))
+                EntityManager.AddComponentData(entity, default(BatchesUpdated));
         }
 
         public string GetTrackStreetName(Entity edgeEntity)
@@ -820,6 +1032,7 @@ namespace AutoTramLines
 
             float targetSpacing = math.max(60f, Mod.setting != null ? Mod.setting.TargetStopSpacing : 280f);
             bool skipDeadEnds = Mod.setting == null || Mod.setting.SkipDeadEnds;
+            float deadEndThreshold = Mod.setting != null ? math.max(10f, Mod.setting.DeadEndLengthThreshold) : 250f;
             bool hasAnyDepot = _depotFinder.TramDepots.Count > 0;
 
             var existingAnchors = CollectExistingStopAnchors();
@@ -834,7 +1047,11 @@ namespace AutoTramLines
                 if (!IsEdgeInDistrict(rec.EdgeEntity, districtFilter))
                     continue;
                 if (skipDeadEnds && hasAnyDepot && _assigner.DeadEndStubEdgeIndices.Contains(e))
-                    continue;
+                {
+                    bool exceedsThreshold = _assigner.DeadEndStubLengthByEdge.TryGetValue(e, out float stubLen) && stubLen > deadEndThreshold;
+                    if (!exceedsThreshold)
+                        continue;
+                }
 
                 eligibleEdges.Add(e);
             }
@@ -870,11 +1087,12 @@ namespace AutoTramLines
                 }
             }
 
-            foreach (var edgeEnt in updatedEdges)
-                MarkEdgeAndNodesUpdated(edgeEnt);
+            if (updatedEdges.Count > 0)
+                MarkEdgesUpdatedWithNodes(updatedEdges);
 
             ProgressText = ModLocalization.Format("AutoTramLines.Status.PlacedStops",
                 "Successfully placed {0} tram stops in {1}! ({2} pre-existing stops preserved)", placedCount, districtName, preservedCount);
+            StopsOnlyStatus = ProgressText;
             PlanRevision++;
             log.Info($"Standalone Stops Generator: placed {placedCount} tram stops in '{districtName}'.");
         }
@@ -929,11 +1147,12 @@ namespace AutoTramLines
                 }
             }
 
-            foreach (var edgeEnt in edgesToUpdate)
-                MarkEdgeAndNodesUpdated(edgeEnt);
+            if (edgesToUpdate.Count > 0)
+                MarkEdgesUpdatedWithNodes(edgesToUpdate);
 
             ProgressText = ModLocalization.Format("AutoTramLines.Status.RemovedUnused",
                 "Removed {0} unused trackside tram stops in {1}.", removed, districtName);
+            StopsOnlyStatus = ProgressText;
             PlanRevision++;
             log.Info($"ClearUnusedStops: removed {removed} unused tram stops in '{districtName}'.");
         }
@@ -1004,13 +1223,15 @@ namespace AutoTramLines
                 }
             }
 
-            foreach (var edgeEnt in edgesToUpdate)
-                MarkEdgeAndNodesUpdated(edgeEnt);
+            if (edgesToUpdate.Count > 0)
+                MarkEdgesUpdatedWithNodes(edgesToUpdate);
 
             PlannedRoutes.Clear();
             PlanStatus = "idle";
             ProgressPercent = 0f;
             ProgressText = ModLocalization.Translate("AutoTramLines.Status.AllRemoved", "All tram lines and non-station stops removed.");
+            CustomizationStatus = ProgressText;
+            StopsOnlyStatus = ProgressText;
             PlanRevision++;
             log.Info($"DeleteAll: deleted {removedLines} tram line(s) and {removedStops} trackside stop(s).");
         }
