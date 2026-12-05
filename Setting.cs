@@ -35,7 +35,7 @@ namespace AutoTramLines
         }
 
         public static string ModVersionString =>
-            typeof(Setting).Assembly.GetName().Version?.ToString(3) ?? "1.0.1";
+            typeof(Setting).Assembly.GetName().Version?.ToString(3) ?? "1.0.2";
 
         public Setting(IMod mod) : base(mod)
         {
