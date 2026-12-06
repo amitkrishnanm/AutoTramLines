@@ -32,19 +32,17 @@ export const AutoTramLinesMenuButton: React.FC = () => {
     };
 
     return (
-        <div className={styles.container}>
-            <Tooltip tooltip={t("Menu.Tooltip", "Auto Tram Lines — Plan Mode")}>
-                <Button
-                    variant="floating"
-                    src="Media/Game/Icons/Tram.svg"
-                    selected={panelVisible}
-                    onSelect={handleToggle}
-                    className={styles.toolbarButton}
-                >
-                    {routeCount > 0 && <span className={styles.badge}>{routeCount}</span>}
-                </Button>
-            </Tooltip>
-        </div>
+        <Tooltip tooltip={t("Menu.Tooltip", "Auto Tram Lines — Plan Mode")}>
+            <Button
+                variant="floating"
+                src="Media/Game/Icons/Tram.svg"
+                selected={panelVisible}
+                onSelect={handleToggle}
+                className={styles.toolbarButton}
+            >
+                {routeCount > 0 && <span className={styles.badge}>{routeCount}</span>}
+            </Button>
+        </Tooltip>
     );
 };
 
