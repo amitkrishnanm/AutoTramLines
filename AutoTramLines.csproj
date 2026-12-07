@@ -4,7 +4,7 @@
 		<Configurations>Debug;Release</Configurations>
 		<AssemblyName>AutoTramLines</AssemblyName>
 		<RootNamespace>AutoTramLines</RootNamespace>
-		<Version>1.0.2</Version>
+		<Version>1.0.3</Version>
 		<LangVersion>10</LangVersion>
 
 		<!--Cities: Skylines II runs on Unity's mono runtime, whose mscorlib.dll carries

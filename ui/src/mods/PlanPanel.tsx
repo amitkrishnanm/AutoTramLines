@@ -109,7 +109,7 @@ const highlightDiagBinding = bindValue<boolean>("autoTramLines", "highlightDiagn
 const deadEndThresholdBinding = bindValue<number>("autoTramLines", "deadEndThreshold", 250);
 const connectHubsBinding = bindValue<boolean>("autoTramLines", "connectTransitHubs", false);
 const autoGenLoadBinding = bindValue<boolean>("autoTramLines", "autoGenerateOnLoad", false);
-const modVersionBinding = bindValue<string>("autoTramLines", "modVersion", "1.0.0");
+const modVersionBinding = bindValue<string>("autoTramLines", "modVersion", "1.0.3");
 
 interface ToggleSwitchProps {
     checked: boolean;
